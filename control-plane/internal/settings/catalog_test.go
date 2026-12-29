@@ -159,3 +159,19 @@ func TestIncomingSilenceDefaults(t *testing.T) {
 		t.Errorf("alerting.incoming_demand_seeds_per_leecher = %v, expected 1", got)
 	}
 }
+
+// TestChannelActivitiesDefaultsMatchGlobal guarantees that turning on a channel's custom filters
+// does not silence the wishlist: the per channel default repeats the general one.
+func TestChannelActivitiesDefaultsMatchGlobal(t *testing.T) {
+	st := NewForTest(nil)
+	global := st.String("notify.activities")
+	if global != "wishlist_grabbed,wishlist_new_release,wishlist_new_releases,wishlist_refused,wishlist_orphaned" {
+		t.Fatalf("notify.activities = %q, want only the wishlist kinds on", global)
+	}
+	for _, ch := range []string{"telegram", "discord", "webhook"} {
+		key := "notify." + ch + ".activities"
+		if got := st.String(key); got != global {
+			t.Errorf("%s = %q, want the same default as the general one %q", key, got, global)
+		}
+	}
+}

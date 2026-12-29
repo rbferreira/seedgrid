@@ -448,3 +448,205 @@ func TestDownloadFromLink_Success(t *testing.T) {
 		t.Errorf("expected 1 request, got %d", requests)
 	}
 }
+
+// The page requested in the cursor is the floor of the next cursor: a site that returns
+// meta.current_page always 1 (or omits the field) must not send the sweep back to a page
+// already read — without the floor it would stay stuck on the same page forever.
+func TestBrowse_RequestedPageIsTheFloor(t *testing.T) {
+	var body, gotPage string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPage = r.URL.Query().Get("page")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+
+	cases := []struct {
+		name   string
+		cursor string
+		body   string
+		want   string
+	}{
+		{
+			"current_page lower than requested",
+			"5",
+			`{"data":[{"id":"7","attributes":{"name":"Movie"}}],"meta":{"current_page":1},"links":{"next":"https://x/api/torrents/filter?page=2"}}`,
+			"6",
+		},
+		{
+			"current_page absent",
+			"3",
+			`{"data":[{"id":"7","attributes":{"name":"Movie"}}],"meta":{},"links":{"next":"https://x/api/torrents/filter?page=4"}}`,
+			"4",
+		},
+		{
+			"current_page higher than requested still holds",
+			"2",
+			`{"data":[{"id":"7","attributes":{"name":"Movie"}}],"meta":{"current_page":4},"links":{"next":"https://x/api/torrents/filter?page=5"}}`,
+			"5",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			body = c.body
+			res, err := Browse(context.Background(), srv.URL, "tok", c.cursor, "")
+			if err != nil {
+				t.Fatalf("Browse(cursor=%q): %v", c.cursor, err)
+			}
+			if gotPage != c.cursor {
+				t.Errorf("param page = %q, want %q (the requested page)", gotPage, c.cursor)
+			}
+			if res.NextCursor != c.want {
+				t.Errorf("next_cursor = %q, want %q (never behind the requested page)", res.NextCursor, c.want)
+			}
+		})
+	}
+}
+
+// TestBrowseByTMDB covers the lookup by work (ADR-049): it sends tmdbId + page to
+// /api/torrents/filter and FILTERS the response again — a UNIT3D fork may ignore the filter
+// and return the whole catalog; only items of the requested work come out, and Links follows.
+func TestBrowseByTMDB(t *testing.T) {
+	var gotPath, gotTMDB, gotPage string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotTMDB, gotPage = r.URL.Path, r.URL.Query().Get("tmdbId"), r.URL.Query().Get("page")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[
+		  {"id":"1","attributes":{"name":"Movie X 2020 1080p","tmdb_id":27205,"download_link":"https://t/dl/1.key"}},
+		  {"id":"2","attributes":{"name":"Other Movie","tmdb_id":999,"download_link":"https://t/dl/2.key"}},
+		  {"id":"3","attributes":{"name":"Movie X 2020 720p","tmdb_id":"27205","download_link":"https://t/dl/3.key"}},
+		  {"id":"4","attributes":{"name":"Course Y","tmdb_id":null,"download_link":"https://t/dl/4.key"}}
+		],"meta":{"current_page":2},"links":{"next":"https://x/api/torrents/filter?page=3"}}`))
+	}))
+	defer srv.Close()
+
+	res, err := BrowseByTMDB(context.Background(), srv.URL, "tok", 27205, "2")
+	if err != nil {
+		t.Fatalf("BrowseByTMDB: %v", err)
+	}
+	if gotPath != "/api/torrents/filter" {
+		t.Errorf("path = %q, want /api/torrents/filter", gotPath)
+	}
+	if gotTMDB != "27205" {
+		t.Errorf("param tmdbId = %q, want 27205", gotTMDB)
+	}
+	if gotPage != "2" {
+		t.Errorf("param page = %q, want 2", gotPage)
+	}
+	// Id 3 comes with tmdb_id as a STRING (UNIT3D looseness) and is also of the work.
+	if len(res.Items) != 2 || res.Items[0].ID != "1" || res.Items[1].ID != "3" {
+		t.Fatalf("items = %+v, want only ids 1 and 3 (tmdb_id 27205)", res.Items)
+	}
+	if len(res.Links) != 2 || res.Links["1"] != "https://t/dl/1.key" || res.Links["3"] != "https://t/dl/3.key" {
+		t.Errorf("Links = %v, want only those of the items kept", res.Links)
+	}
+	// The page brought items of other works: the site ignored the filter. Paging on would
+	// sweep the whole catalog, so pagination stops.
+	if res.NextCursor != "" {
+		t.Errorf("next_cursor = %q, want empty (filter ignored by the site)", res.NextCursor)
+	}
+	if !res.FilterIgnored {
+		t.Error("FilterIgnored = false, want true (the page brought items of other works)")
+	}
+}
+
+// A site that honors the filter: the page only has items of the work and pagination goes on.
+func TestBrowseByTMDB_HonoredFilterPaginates(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[
+		  {"id":"1","attributes":{"name":"Movie X 2020 1080p","tmdb_id":27205}},
+		  {"id":"3","attributes":{"name":"Movie X 2020 720p","tmdb_id":27205}}
+		],"meta":{"current_page":2},"links":{"next":"https://x/api/torrents/filter?page=3"}}`))
+	}))
+	defer srv.Close()
+
+	res, err := BrowseByTMDB(context.Background(), srv.URL, "tok", 27205, "2")
+	if err != nil {
+		t.Fatalf("BrowseByTMDB: %v", err)
+	}
+	if len(res.Items) != 2 {
+		t.Fatalf("items = %+v, want both of the work", res.Items)
+	}
+	if res.NextCursor != "3" {
+		t.Errorf("next_cursor = %q, want 3 (current_page+1)", res.NextCursor)
+	}
+	if res.FilterIgnored {
+		t.Error("FilterIgnored = true, want false (every item was of the work)")
+	}
+}
+
+// A whole page of another work: the site ignored the filter. Nothing comes out and pagination
+// stops — going on would sweep the catalog and blow the tracker's rate limit.
+func TestBrowseByTMDB_IgnoredFilterStops(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"9","attributes":{"name":"Other","tmdb_id":999}}],
+		  "meta":{"current_page":1},"links":{"next":"https://x/api/torrents/filter?page=2"}}`))
+	}))
+	defer srv.Close()
+
+	res, err := BrowseByTMDB(context.Background(), srv.URL, "tok", 27205, "")
+	if err != nil {
+		t.Fatalf("BrowseByTMDB: %v", err)
+	}
+	if len(res.Items) != 0 || len(res.Links) != 0 {
+		t.Errorf("items/links = %+v / %v, want empty", res.Items, res.Links)
+	}
+	if res.NextCursor != "" {
+		t.Errorf("next_cursor = %q, want empty (filter ignored: do not sweep the catalog)", res.NextCursor)
+	}
+	if !res.FilterIgnored {
+		t.Error("FilterIgnored = false, want true (the site returned an item of another work)")
+	}
+}
+
+// An invalid id is refused BEFORE the network — the request counter stays at zero.
+func TestBrowseByTMDB_InvalidIDStaysOffline(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+	}))
+	defer srv.Close()
+
+	for _, id := range []int{0, -1} {
+		if _, err := BrowseByTMDB(context.Background(), srv.URL, "tok", id, ""); err == nil || !strings.Contains(err.Error(), "invalid TMDB id") {
+			t.Errorf("id=%d: error = %v, want invalid TMDB id", id, err)
+		}
+	}
+	if n := requests.Load(); n != 0 {
+		t.Errorf("requests = %d, want 0 (an invalid id does not go to the network)", n)
+	}
+}
+
+// A tracker 429 stays ErrRateLimited, so the wishlist Worker stops the cycle on that tracker
+// instead of insisting (ADR-049).
+func TestBrowseByTMDB_RateLimited(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+
+	_, err := BrowseByTMDB(context.Background(), srv.URL, "tok", 27205, "")
+	if !errors.Is(err, ErrRateLimited) {
+		t.Errorf("expected ErrRateLimited, got: %v", err)
+	}
+}
+
+// A 429 on the /api/torrents/{id} query also returns ErrRateLimited, so the wishlist Worker
+// takes the tracker out of the rest of the cycle without spending download attempts.
+func TestFetchTorrent_RateLimited(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "45")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+
+	_, err := FetchTorrent(context.Background(), srv.URL, "tok", "42")
+	if !errors.Is(err, ErrRateLimited) {
+		t.Fatalf("expected ErrRateLimited, got: %v", err)
+	}
+	if !strings.Contains(err.Error(), "45") {
+		t.Errorf("the message lost Retry-After: %v", err)
+	}
+}

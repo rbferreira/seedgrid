@@ -6,6 +6,7 @@ export const nav: Catalog["nav"] = {
   analytics: "Analytics",
   add: "Add Torrent",
   publish: "Publish",
+  wishlist: "Wishlist",
   explore: "Explore",
   feed: "Feed",
   alerts: "Alerts & Events",

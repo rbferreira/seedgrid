@@ -25,6 +25,7 @@ import { users } from "./users";
 import { settings } from "./settings";
 import { trackers } from "./trackers";
 import { publish } from "./publish";
+import { wishlist } from "./wishlist";
 
 export const ptBR = {
   common,
@@ -52,4 +53,5 @@ export const ptBR = {
   settings,
   trackers,
   publish,
+  wishlist,
 } as const;

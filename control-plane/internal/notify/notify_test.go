@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -615,4 +616,79 @@ func fieldMap(fs []Field) map[string]string {
 		m[f.Label] = f.Value
 	}
 	return m
+}
+
+// The wishlist activity kinds (ADR-049, ADR-050) are on by default in notify.activities, and
+// the operator can turn them off like any other kind.
+func TestWishlistActivitiesOnByDefault(t *testing.T) {
+	s := svc(t, nil)
+	for _, kind := range []string{
+		activityKindWishlistGrabbed,
+		activityKindWishlistNewRelease,
+		activityKindWishlistNewReleases,
+		activityKindWishlistRefused,
+		activityKindWishlistOrphaned,
+	} {
+		if !s.shouldSendTo(ChannelTelegram, msg(KindActivity, kind, "INFO")) {
+			t.Errorf("%s should be on by default in notify.activities", kind)
+		}
+	}
+	off := svc(t, map[string]string{"notify.activities": ""})
+	if off.shouldSendTo(ChannelTelegram, msg(KindActivity, activityKindWishlistGrabbed, "INFO")) {
+		t.Error("with an empty notify.activities, wishlist_grabbed should not notify")
+	}
+}
+
+// Each wishlist template carries the movie, its own message and fields, and no "File" field.
+func TestApplyActivityTemplateWishlist(t *testing.T) {
+	release := map[string]any{"movie": "Dune (2021)", "release": "Dune.2021.1080p.WEB-DL", "size_bytes": int64(4 << 30), "tracker": "Tracker A"}
+	for _, c := range []struct {
+		kind, severity, message string
+		detail                  map[string]any
+		fields                  map[string]string
+	}{
+		{activityKindWishlistGrabbed, "SUCCESS", "Queued for download", release,
+			map[string]string{"Movie": "Dune (2021)", "Release": "Dune.2021.1080p.WEB-DL", "Size": "4.00 GB", "Tracker": "Tracker A"}},
+		{activityKindWishlistNewRelease, "INFO", "", release,
+			map[string]string{"Movie": "Dune (2021)", "Release": "Dune.2021.1080p.WEB-DL", "Size": "4.00 GB", "Tracker": "Tracker A"}},
+		{activityKindWishlistNewReleases, "INFO", "", map[string]any{"movie": "Dune (2021)", "count": 8, "trackers": []string{"Tracker A", "Tracker B"}},
+			map[string]string{"Movie": "Dune (2021)", "New releases": "8", "Trackers": "Tracker A, Tracker B"}},
+		{activityKindWishlistOrphaned, "WARNING", "The torrent was queued for download, but the item stopped waiting at that very moment — decide whether to keep or remove it", release,
+			map[string]string{"Movie": "Dune (2021)", "Release": "Dune.2021.1080p.WEB-DL", "Size": "4.00 GB", "Tracker": "Tracker A"}},
+	} {
+		m := Message{Kind: KindActivity, Severity: "INFO", Lang: "en"}
+		applyActivityTemplate(&m, c.kind, "Dune.2021.1080p.WEB-DL", c.detail)
+		if m.Severity != c.severity || m.Message != c.message {
+			t.Errorf("%s: severity/message = %q/%q", c.kind, m.Severity, m.Message)
+		}
+		if f := fieldMap(m.Fields); !maps.Equal(f, c.fields) {
+			t.Errorf("%s: fields = %v, want %v", c.kind, f, c.fields)
+		}
+	}
+}
+
+// The refused release says why, from the code and its params, in the cluster's language.
+func TestApplyActivityTemplateWishlistRefused(t *testing.T) {
+	detail := map[string]any{
+		"movie": "Dune (2021)", "release": "Dune.2021.1080p.WEB-DL", "trackers": []string{"Tracker A"},
+		"reason": "size 11.0 GiB is above the maximum 8.0 GiB", "reason_code": "size_above",
+		"size_bytes": int64(11 << 30), "max_bytes": int64(8 << 30), "others": 2,
+	}
+	for _, c := range []struct {
+		lang, message string
+		fields        map[string]string
+	}{
+		{"en", "It was not downloaded. To accept it, adjust the movie's criteria on the wishlist", map[string]string{
+			"Movie": "Dune (2021)", "Reason": "size 11.00 GB is above the maximum 8.00 GB", "Release": "Dune.2021.1080p.WEB-DL",
+			"Size": "11.00 GB", "Trackers": "Tracker A", "Others outside the criteria": "2"}},
+		{"pt-BR", "Não foi baixado. Para aceitar, ajuste os critérios do filme na wishlist", map[string]string{
+			"Filme": "Dune (2021)", "Motivo": "tamanho 11.00 GB acima do máximo 8.00 GB", "Release": "Dune.2021.1080p.WEB-DL",
+			"Tamanho": "11.00 GB", "Trackers": "Tracker A", "Outros fora dos critérios": "2"}},
+	} {
+		m := Message{Kind: KindActivity, Severity: "INFO", Lang: c.lang}
+		applyActivityTemplate(&m, activityKindWishlistRefused, "", detail)
+		if f := fieldMap(m.Fields); m.Message != c.message || !maps.Equal(f, c.fields) {
+			t.Errorf("%s: %q %v", c.lang, m.Message, f)
+		}
+	}
 }

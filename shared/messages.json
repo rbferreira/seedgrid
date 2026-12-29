@@ -375,6 +375,72 @@
     ]
   },
   {
+    "kind": "activity",
+    "code": "wishlist_grabbed",
+    "payload": [
+      "movie",
+      "tracker",
+      "release",
+      "size_bytes"
+    ]
+  },
+  {
+    "kind": "activity",
+    "code": "wishlist_new_release",
+    "payload": [
+      "movie",
+      "tracker",
+      "release",
+      "size_bytes"
+    ]
+  },
+  {
+    "kind": "activity",
+    "code": "wishlist_new_releases",
+    "payload": [
+      "movie",
+      "count",
+      "trackers"
+    ]
+  },
+  {
+    "kind": "activity",
+    "code": "wishlist_orphaned",
+    "payload": [
+      "movie",
+      "tracker",
+      "release",
+      "size_bytes"
+    ]
+  },
+  {
+    "kind": "activity",
+    "code": "wishlist_refused",
+    "payload": [
+      "movie",
+      "trackers",
+      "release",
+      "size_bytes",
+      "reason_code",
+      "others"
+    ],
+    "variant": "reason_code",
+    "variants": [
+      "tracker_not_chosen",
+      "low_quality",
+      "resolution_unknown",
+      "resolution_below",
+      "resolution_above",
+      "size_unknown",
+      "size_below",
+      "size_above",
+      "audio_not_dubbed",
+      "audio_not_subtitled",
+      "type_unknown",
+      "type_not_accepted"
+    ]
+  },
+  {
     "kind": "error",
     "code": "agent_artifacts_url_missing",
     "payload": []
@@ -559,6 +625,11 @@
   },
   {
     "kind": "error",
+    "code": "movie_not_found",
+    "payload": []
+  },
+  {
+    "kind": "error",
     "code": "no_binary",
     "payload": []
   },
@@ -690,6 +761,16 @@
   },
   {
     "kind": "error",
+    "code": "tmdb_disabled",
+    "payload": []
+  },
+  {
+    "kind": "error",
+    "code": "tmdb_failed",
+    "payload": []
+  },
+  {
+    "kind": "error",
     "code": "torrent_file_missing",
     "payload": []
   },
@@ -753,6 +834,21 @@
   {
     "kind": "error",
     "code": "weak_password",
+    "payload": []
+  },
+  {
+    "kind": "error",
+    "code": "wishlist_duplicate",
+    "payload": []
+  },
+  {
+    "kind": "error",
+    "code": "wishlist_invalid_criteria",
+    "payload": []
+  },
+  {
+    "kind": "error",
+    "code": "wishlist_item_not_found",
     "payload": []
   },
   {
@@ -1248,6 +1344,41 @@
     "code": "user_updated",
     "payload": [
       "username"
+    ]
+  },
+  {
+    "kind": "audit",
+    "code": "wishlist_added",
+    "payload": [
+      "movie"
+    ]
+  },
+  {
+    "kind": "audit",
+    "code": "wishlist_reactivated",
+    "payload": [
+      "movie"
+    ]
+  },
+  {
+    "kind": "audit",
+    "code": "wishlist_removed",
+    "payload": [
+      "movie"
+    ]
+  },
+  {
+    "kind": "audit",
+    "code": "wishlist_updated",
+    "payload": [
+      "movie"
+    ]
+  },
+  {
+    "kind": "audit",
+    "code": "wishlist_watched",
+    "payload": [
+      "movie"
     ]
   }
 ]

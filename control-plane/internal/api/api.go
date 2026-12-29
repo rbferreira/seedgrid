@@ -37,31 +37,41 @@ import (
 	"github.com/rbferreira/seedgrid/control-plane/internal/tracker"
 	"github.com/rbferreira/seedgrid/control-plane/internal/trackerprofile"
 	"github.com/rbferreira/seedgrid/control-plane/internal/users"
+	"github.com/rbferreira/seedgrid/control-plane/internal/wishlist"
 )
+
+// WishlistChecker asks for the immediate check of a wishlist item (ADR-049). The request
+// goes into a bounded queue of the Worker, which consumes it one by one — the API opens no
+// goroutine and does no network. Satisfied structurally by *wishlist.Worker (Enqueue).
+type WishlistChecker interface {
+	Enqueue(id string)
+}
 
 // Deps groups the handler dependencies.
 type Deps struct {
-	Logger     *slog.Logger
-	Pool       *pgxpool.Pool
-	Auth       *auth.Service
-	Users      *users.Service
-	Nodes      *node.Service
-	Commands   *command.Service
-	Torrents   *torrent.Service
-	Trackers   *tracker.Service
-	Profiles   *trackerprofile.Service // site profile (taxonomy, ADR-037): layer 2, separate from Tracker credentials
-	Migrations *migration.Service
-	Alerts     *alert.Service
-	Events     *events.Emitter
-	Activities *activity.Recorder
-	Audit      *audit.Recorder
-	Settings   *settings.Store
-	Metrics    http.Handler
-	Prom       *promquery.Client
-	TMDB       *tmdb.Client
-	IGDB       *igdb.Client
-	Enrich     *enrich.Service // metadata enrichment in browse (#12): poster, PT title, genres
-	Workers    *health.Registry
+	Logger          *slog.Logger
+	Pool            *pgxpool.Pool
+	Auth            *auth.Service
+	Users           *users.Service
+	Nodes           *node.Service
+	Commands        *command.Service
+	Torrents        *torrent.Service
+	Trackers        *tracker.Service
+	Profiles        *trackerprofile.Service // site profile (taxonomy, ADR-037): layer 2, separate from Tracker credentials
+	Wishlist        *wishlist.Service       // the Cluster's wishlist (ADR-049): stored items and their criteria
+	WishlistChecker WishlistChecker         // immediate check outside the cycle (nil in tests without a Worker)
+	Migrations      *migration.Service
+	Alerts          *alert.Service
+	Events          *events.Emitter
+	Activities      *activity.Recorder
+	Audit           *audit.Recorder
+	Settings        *settings.Store
+	Metrics         http.Handler
+	Prom            *promquery.Client
+	TMDB            *tmdb.Client
+	IGDB            *igdb.Client
+	Enrich          *enrich.Service // metadata enrichment in browse (#12): poster, PT title, genres
+	Workers         *health.Registry
 	// Analytics answers the catalog questions from the Analytics dashboard (#160).
 	Analytics *analytics.Service
 	// AgentRelease knows the published Agent version and the checksum per architecture (ADR-027).
@@ -257,6 +267,18 @@ func NewRouter(d Deps) http.Handler {
 	mux.Handle("GET /api/v1/trackers/{id}/profile/export", permitted("trackers:read", http.HandlerFunc(handleExportTrackerProfile(d))))
 	mux.Handle("POST /api/v1/trackers/{id}/profile/import/preview", permitted("trackers:write", http.HandlerFunc(handlePreviewProfileImport(d))))
 	mux.Handle("POST /api/v1/trackers/{id}/profile/import", permitted("trackers:write", http.HandlerFunc(handleImportTrackerProfile(d))))
+
+	// The Cluster's wishlist (ADR-049): the list is the same for everyone — reading for who has
+	// wishlist:read (Viewer included), writing for who feeds the list. The three TMDB listings
+	// are literal and therefore win over {id} in the router.
+	mux.Handle("GET /api/v1/wishlist", permitted("wishlist:read", http.HandlerFunc(handleListWishlist(d))))
+	mux.Handle("POST /api/v1/wishlist", permitted("wishlist:write", http.HandlerFunc(handleAddWishlistItem(d))))
+	mux.Handle("GET /api/v1/wishlist/upcoming", permitted("wishlist:read", http.HandlerFunc(handleWishlistUpcoming(d))))
+	mux.Handle("GET /api/v1/wishlist/now-playing", permitted("wishlist:read", http.HandlerFunc(handleWishlistNowPlaying(d))))
+	mux.Handle("GET /api/v1/wishlist/search", permitted("wishlist:read", http.HandlerFunc(handleWishlistSearch(d))))
+	mux.Handle("GET /api/v1/wishlist/{id}", permitted("wishlist:read", http.HandlerFunc(handleGetWishlistItem(d))))
+	mux.Handle("PUT /api/v1/wishlist/{id}", permitted("wishlist:write", http.HandlerFunc(handleUpdateWishlistItem(d))))
+	mux.Handle("DELETE /api/v1/wishlist/{id}", permitted("wishlist:write", http.HandlerFunc(handleDeleteWishlistItem(d))))
 
 	return httpx.Chain(mux, httpx.RequestLogger(d.Logger))
 }

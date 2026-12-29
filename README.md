@@ -74,6 +74,8 @@ to the API.
 - **Disk-aware scheduling** and **migration** between Nodes, verified at the destination.
 - **Admission control** that shares a tracker's download slots and rotates stalled downloads.
 - **Agent self-update** from the Portal.
+- **Movie wishlist:** pick a movie and your criteria, and the cluster downloads it when a matching
+  release shows up on a UNIT3D tracker (needs a TMDB key).
 - **Publishing to UNIT3D trackers** with shareable [site profiles](profiles/).
 - **English and Brazilian Portuguese** — the Portal, the alerts and the docs.
 

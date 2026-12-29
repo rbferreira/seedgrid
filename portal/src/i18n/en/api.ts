@@ -79,6 +79,12 @@ export const api: Catalog["api"] = {
     unsupported_family: "Discovery only exists for UNIT3D trackers",
     user_not_found: "User not found",
     weak_password: "The new password is too short (at least 6 characters)",
+    movie_not_found: "Movie not found on TMDB",
+    tmdb_disabled: "TMDB is not configured on the Control Plane",
+    tmdb_failed: "Failed to query TMDB",
+    wishlist_duplicate: "This movie is already on the wishlist",
+    wishlist_invalid_criteria: "Invalid criteria: {detail}",
+    wishlist_item_not_found: "Wishlist item not found",
     wrong_password: "The current password is incorrect",
   },
 };

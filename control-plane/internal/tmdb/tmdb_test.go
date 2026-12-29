@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -229,5 +230,254 @@ func TestDetailsEnglishAsksEnUSOnce(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Errorf("%d calls, want 1 (no fallback call for English)", calls)
+	}
+}
+
+// TestUpcoming covers the wishlist's releases listing (ADR-049): path, common parameters
+// (api_key, language, page), region in upper case and the poster/year/title conversion.
+func TestUpcoming(t *testing.T) {
+	var gotPath, gotKey, gotLang, gotRegion, gotPage string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		q := r.URL.Query()
+		gotKey, gotLang, gotRegion, gotPage = q.Get("api_key"), q.Get("language"), q.Get("region"), q.Get("page")
+		_, _ = w.Write([]byte(`{"results":[
+		  {"id":10,"title":"The Beginning","original_title":"Inception","overview":"Cobb...","poster_path":"/x.jpg","release_date":"2010-07-15"},
+		  {"id":11,"title":"","original_title":"Untranslated","release_date":""}
+		],"page":2,"total_pages":7}`))
+	}))
+	defer srv.Close()
+
+	c := NewClient(func() string { return "k" }).WithBase(srv.URL)
+	got, err := c.Upcoming(context.Background(), "pt-BR", "us", 2)
+	if err != nil {
+		t.Fatalf("Upcoming: %v", err)
+	}
+	if gotPath != "/3/movie/upcoming" {
+		t.Errorf("path = %q, want /3/movie/upcoming", gotPath)
+	}
+	if gotKey != "k" || gotLang != "pt-BR" || gotPage != "2" {
+		t.Errorf("api_key/language/page = %q/%q/%q", gotKey, gotLang, gotPage)
+	}
+	if gotRegion != "US" {
+		t.Errorf("region = %q, want US (upper case)", gotRegion)
+	}
+	if got.Page != 2 || got.TotalPages != 7 || len(got.Movies) != 2 {
+		t.Fatalf("page = %+v", got)
+	}
+	m := got.Movies[0]
+	if m.TMDBID != 10 || m.Title != "The Beginning" || m.OriginalTitle != "Inception" || m.Year != 2010 || m.ReleaseDate != "2010-07-15" {
+		t.Errorf("movie0 = %+v", m)
+	}
+	if !strings.HasSuffix(m.PosterURL, "/x.jpg") {
+		t.Errorf("poster = %q", m.PosterURL)
+	}
+	// Without a translation and without a date: title falls back to the original, year 0,
+	// empty poster.
+	n := got.Movies[1]
+	if n.Title != "Untranslated" || n.Year != 0 || n.PosterURL != "" || n.ReleaseDate != "" {
+		t.Errorf("movie1 = %+v (want the fallback to the original, year 0, no poster)", n)
+	}
+}
+
+// TestNowPlaying covers the in theaters path and the edges: page < 1 becomes 1 and an empty
+// region does NOT go in the query.
+func TestNowPlaying(t *testing.T) {
+	var gotPath, gotPage string
+	var hasRegion bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotPage = r.URL.Path, r.URL.Query().Get("page")
+		hasRegion = r.URL.Query().Has("region")
+		_, _ = w.Write([]byte(`{"results":[{"id":20,"title":"In Theaters","release_date":"2026-11-20"}],"page":1,"total_pages":1}`))
+	}))
+	defer srv.Close()
+
+	c := NewClient(func() string { return "k" }).WithBase(srv.URL)
+	got, err := c.NowPlaying(context.Background(), "pt-BR", "", 0)
+	if err != nil {
+		t.Fatalf("NowPlaying: %v", err)
+	}
+	if gotPath != "/3/movie/now_playing" {
+		t.Errorf("path = %q, want /3/movie/now_playing", gotPath)
+	}
+	if gotPage != "1" {
+		t.Errorf("page = %q, want 1 (page < 1 becomes 1)", gotPage)
+	}
+	if hasRegion {
+		t.Error("an empty region should not go in the query")
+	}
+	if len(got.Movies) != 1 || got.Movies[0].TMDBID != 20 || got.Movies[0].Year != 2026 {
+		t.Errorf("movies = %+v", got.Movies)
+	}
+}
+
+// An empty query (or only spaces) returns MoviePage{Page: 1} WITHOUT going to the network.
+func TestSearchMoviesEmptyQuery(t *testing.T) {
+	var requests int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+	}))
+	defer srv.Close()
+
+	c := NewClient(func() string { return "k" }).WithBase(srv.URL)
+	for _, q := range []string{"", "   "} {
+		got, err := c.SearchMovies(context.Background(), "pt-BR", q, 0, 3)
+		if err != nil {
+			t.Fatalf("SearchMovies(%q): %v", q, err)
+		}
+		// Movies not nil: the JSON has to say "movies": [], not null.
+		if got.Page != 1 || got.Movies == nil || len(got.Movies) != 0 {
+			t.Errorf("SearchMovies(%q) = %+v, want page 1 with an empty (non nil) list", q, got)
+		}
+	}
+	if requests != 0 {
+		t.Errorf("requests = %d, want 0 (an empty query does not go to the network)", requests)
+	}
+}
+
+// TestSearchMovies covers the search of the "Search" tab (ADR-049): path, query without
+// spaces, include_adult=false, year and page — and the conversion of the results.
+func TestSearchMovies(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/3/search/movie" {
+			t.Errorf("path = %q, want /3/search/movie", r.URL.Path)
+		}
+		q := r.URL.Query()
+		if q.Get("query") != "Inception" {
+			t.Errorf("query = %q, want Inception (without the spaces)", q.Get("query"))
+		}
+		if q.Get("api_key") != "k" || q.Get("language") != "pt-BR" || q.Get("page") != "2" {
+			t.Errorf("unexpected api_key/language/page: %s", r.URL.RawQuery)
+		}
+		if q.Get("include_adult") != "false" || q.Get("year") != "2010" {
+			t.Errorf("unexpected include_adult/year: %s", r.URL.RawQuery)
+		}
+		if q.Has("region") {
+			t.Error("the title search does not send a region")
+		}
+		_, _ = w.Write([]byte(`{"results":[{"id":27205,"title":"The Beginning","original_title":"Inception","poster_path":"/x.jpg","release_date":"2010-07-15"}],"page":2,"total_pages":4}`))
+	}))
+	defer srv.Close()
+
+	c := NewClient(func() string { return "k" }).WithBase(srv.URL)
+	got, err := c.SearchMovies(context.Background(), "pt-BR", "  Inception  ", 2010, 2)
+	if err != nil {
+		t.Fatalf("SearchMovies: %v", err)
+	}
+	if got.Page != 2 || got.TotalPages != 4 || len(got.Movies) != 1 {
+		t.Fatalf("page = %+v", got)
+	}
+	m := got.Movies[0]
+	if m.TMDBID != 27205 || m.Title != "The Beginning" || m.Year != 2010 || !strings.HasSuffix(m.PosterURL, "/x.jpg") {
+		t.Errorf("movie = %+v", m)
+	}
+}
+
+// TestMovieByID covers the lookup by id (ADR-049): it is the record stored when the movie is
+// added to the wishlist — path, key/language and the whole conversion.
+func TestMovieByID(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/3/movie/27205" {
+			t.Errorf("path = %q, want /3/movie/27205", r.URL.Path)
+		}
+		q := r.URL.Query()
+		if q.Get("api_key") != "k" || q.Get("language") != "pt-BR" {
+			t.Errorf("unexpected api_key/language: %s", r.URL.RawQuery)
+		}
+		_, _ = w.Write([]byte(`{"id":27205,"title":"The Beginning","original_title":"Inception","overview":"Cobb...","poster_path":"/x.jpg","release_date":"2010-07-15"}`))
+	}))
+	defer srv.Close()
+
+	c := NewClient(func() string { return "k" }).WithBase(srv.URL)
+	m, err := c.Movie(context.Background(), "pt-BR", 27205)
+	if err != nil {
+		t.Fatalf("Movie: %v", err)
+	}
+	if m.TMDBID != 27205 || m.Title != "The Beginning" || m.OriginalTitle != "Inception" {
+		t.Errorf("titles = %+v", m)
+	}
+	if m.Year != 2010 || m.ReleaseDate != "2010-07-15" || m.Overview != "Cobb..." {
+		t.Errorf("date/overview = %+v", m)
+	}
+	if !strings.HasSuffix(m.PosterURL, "/x.jpg") {
+		t.Errorf("poster = %q", m.PosterURL)
+	}
+}
+
+// An invalid id is refused without the network; a TMDB 404 becomes ErrNotFound (getJSON
+// already translates it).
+func TestMovieInvalidOr404(t *testing.T) {
+	var requests int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		http.Error(w, "not found", http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	c := NewClient(func() string { return "k" }).WithBase(srv.URL)
+	for _, id := range []int{0, -3} {
+		if _, err := c.Movie(context.Background(), "pt-BR", id); !errors.Is(err, ErrNotFound) {
+			t.Errorf("Movie(%d) = %v, want ErrNotFound", id, err)
+		}
+	}
+	if requests != 0 {
+		t.Errorf("requests = %d, want 0 (an invalid id does not go to the network)", requests)
+	}
+	if _, err := c.Movie(context.Background(), "pt-BR", 999999); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Movie with 404 = %v, want ErrNotFound", err)
+	}
+}
+
+// Without a key, the four wishlist lookups return ErrDisabled without going to the network.
+func TestMoviesWithoutKey(t *testing.T) {
+	var requests int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+	}))
+	defer srv.Close()
+
+	c := NewClient(func() string { return "" }).WithBase(srv.URL)
+	ctx := context.Background()
+	if _, err := c.Upcoming(ctx, "pt-BR", "US", 1); !errors.Is(err, ErrDisabled) {
+		t.Errorf("Upcoming without key = %v, want ErrDisabled", err)
+	}
+	if _, err := c.NowPlaying(ctx, "pt-BR", "US", 1); !errors.Is(err, ErrDisabled) {
+		t.Errorf("NowPlaying without key = %v, want ErrDisabled", err)
+	}
+	if _, err := c.SearchMovies(ctx, "pt-BR", "X", 0, 1); !errors.Is(err, ErrDisabled) {
+		t.Errorf("SearchMovies without key = %v, want ErrDisabled", err)
+	}
+	if _, err := c.Movie(ctx, "pt-BR", 1); !errors.Is(err, ErrDisabled) {
+		t.Errorf("Movie without key = %v, want ErrDisabled", err)
+	}
+	if requests != 0 {
+		t.Errorf("requests = %d, want 0 (without a key it does not go to the network)", requests)
+	}
+}
+
+// The cluster's content language reaches every TMDB request of the wishlist, and anything
+// that is not pt-BR is English.
+func TestMovieRequestsCarryTheLanguage(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.URL.Query().Get("language"))
+		_, _ = w.Write([]byte(`{"id":1,"results":[]}`))
+	}))
+	defer srv.Close()
+
+	c := NewClient(func() string { return "k" }).WithBase(srv.URL)
+	ctx := context.Background()
+	for lang, want := range map[string]string{"en": "en-US", "pt-BR": "pt-BR"} {
+		got = nil
+		_, e1 := c.Upcoming(ctx, lang, "US", 1)
+		_, e2 := c.NowPlaying(ctx, lang, "US", 1)
+		_, e3 := c.SearchMovies(ctx, lang, "x", 0, 1)
+		_, e4 := c.Movie(ctx, lang, 1)
+		if err := errors.Join(e1, e2, e3, e4); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got, []string{want, want, want, want}) {
+			t.Errorf("%s: language = %v, want %s on the four requests", lang, got, want)
+		}
 	}
 }

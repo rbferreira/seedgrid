@@ -102,6 +102,12 @@ var Registry = []Message{
 	{Kind: Activity, Code: "screenshot_host_failed", Payload: []string{"host", "reason", "reason_code"},
 		Variant: "reason_code", Variants: []string{"key_mismatch", "redirect", "timeout", "connect", "no_url", "invalid_url", "http_status", "other"}},
 	{Kind: Activity, Code: "seeding", Payload: []string{"hostname", "size_bytes"}},
+	{Kind: Activity, Code: "wishlist_grabbed", Payload: []string{"movie", "tracker", "release", "size_bytes"}},
+	{Kind: Activity, Code: "wishlist_new_release", Payload: []string{"movie", "tracker", "release", "size_bytes"}},
+	{Kind: Activity, Code: "wishlist_new_releases", Payload: []string{"movie", "count", "trackers"}},
+	{Kind: Activity, Code: "wishlist_orphaned", Payload: []string{"movie", "tracker", "release", "size_bytes"}},
+	{Kind: Activity, Code: "wishlist_refused", Payload: []string{"movie", "trackers", "release", "size_bytes", "reason_code", "others"},
+		Variant: "reason_code", Variants: []string{"tracker_not_chosen", "low_quality", "resolution_unknown", "resolution_below", "resolution_above", "size_unknown", "size_below", "size_above", "audio_not_dubbed", "audio_not_subtitled", "type_unknown", "type_not_accepted"}},
 
 	// API errors. Generic ones continue with error.message until they get their own codes.
 	{Kind: Error, Code: "agent_artifacts_url_missing", Payload: []string{}},
@@ -140,6 +146,7 @@ var Registry = []Message{
 	{Kind: Error, Code: "migration_finished", Payload: []string{}},
 	{Kind: Error, Code: "migration_in_flight", Payload: []string{}},
 	{Kind: Error, Code: "migration_not_found", Payload: []string{}},
+	{Kind: Error, Code: "movie_not_found", Payload: []string{}},
 	{Kind: Error, Code: "no_binary", Payload: []string{}},
 	{Kind: Error, Code: "no_eligible_node", Payload: []string{"nodes"}},
 	{Kind: Error, Code: "no_hash", Payload: []string{}},
@@ -165,6 +172,8 @@ var Registry = []Message{
 	{Kind: Error, Code: "send_failed", Payload: []string{}},
 	{Kind: Error, Code: "setting_not_found", Payload: []string{}},
 	{Kind: Error, Code: "source_no_endpoint", Payload: []string{}},
+	{Kind: Error, Code: "tmdb_disabled", Payload: []string{}},
+	{Kind: Error, Code: "tmdb_failed", Payload: []string{}},
 	{Kind: Error, Code: "torrent_file_missing", Payload: []string{}},
 	{Kind: Error, Code: "torrent_not_found", Payload: []string{}},
 	{Kind: Error, Code: "torrent_not_on_node", Payload: []string{}},
@@ -178,6 +187,9 @@ var Registry = []Message{
 	{Kind: Error, Code: "unsupported_family", Payload: []string{}},
 	{Kind: Error, Code: "user_not_found", Payload: []string{}},
 	{Kind: Error, Code: "weak_password", Payload: []string{}},
+	{Kind: Error, Code: "wishlist_duplicate", Payload: []string{}},
+	{Kind: Error, Code: "wishlist_invalid_criteria", Payload: []string{}},
+	{Kind: Error, Code: "wishlist_item_not_found", Payload: []string{}},
 	{Kind: Error, Code: "wrong_password", Payload: []string{}},
 
 	// Audit actions. The route_* ones are derived from the route (no data), when the handler hasn't
@@ -253,4 +265,9 @@ var Registry = []Message{
 	{Kind: Audit, Code: "user_disabled", Payload: []string{"user"}},
 	{Kind: Audit, Code: "user_password_reset", Payload: []string{"user"}},
 	{Kind: Audit, Code: "user_updated", Payload: []string{"username"}},
+	{Kind: Audit, Code: "wishlist_added", Payload: []string{"movie"}},
+	{Kind: Audit, Code: "wishlist_reactivated", Payload: []string{"movie"}},
+	{Kind: Audit, Code: "wishlist_removed", Payload: []string{"movie"}},
+	{Kind: Audit, Code: "wishlist_updated", Payload: []string{"movie"}},
+	{Kind: Audit, Code: "wishlist_watched", Payload: []string{"movie"}},
 }

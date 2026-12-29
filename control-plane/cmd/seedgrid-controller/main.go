@@ -45,6 +45,7 @@ import (
 	"github.com/rbferreira/seedgrid/control-plane/internal/tracker"
 	"github.com/rbferreira/seedgrid/control-plane/internal/trackerprofile"
 	"github.com/rbferreira/seedgrid/control-plane/internal/users"
+	"github.com/rbferreira/seedgrid/control-plane/internal/wishlist"
 )
 
 // version is defined at build time via -ldflags.
@@ -182,6 +183,20 @@ func run() error {
 	// commands, events, activities, audit, expired sessions) — tunable in the Portal.
 	maintenanceWorker := maintenance.NewWorker(pool, logger, settingsStore)
 	go maintenanceWorker.Run(workerCtx, workerReg.Register("maintenance-worker", settingsStore.Duration("workers.maintenance_interval")))
+	// Wishlist (ADR-049): the default criteria come from the catalog and are read on every
+	// addition — the item keeps what held when it entered, not a reference. The Worker queries
+	// the trackers with an API, downloads the smallest matching release down the Cluster's
+	// normal path and announces news in the Feed (and from there to external telemetry).
+	wishlistSvc := wishlist.NewService(pool, func() string { return settingsStore.String("wishlist.default_criteria") })
+	wishlistWorker := wishlist.NewWorker(
+		wishlistSvc,
+		wishlist.NewCatalogAdapter(trackerSvc, profileSvc),
+		wishlist.NewAdderAdapter(torrentSvc),
+		wishlist.NewAnnouncerAdapter(activityRec, logger),
+		logger,
+		settingsStore,
+	)
+	go wishlistWorker.Run(workerCtx, workerReg.Register("wishlist-worker", settingsStore.Duration("wishlist.check_interval")))
 
 	tmdbClient := tmdb.NewClient(func() string { return settingsStore.String("integrations.tmdb_api_key") })
 	igdbClient := igdb.NewClient(
@@ -193,24 +208,26 @@ func run() error {
 	gbooksClient := googlebooks.NewClient(func() string { return settingsStore.String("integrations.google_books_api_key") })
 
 	handler := api.NewRouter(api.Deps{
-		Logger:     logger,
-		Pool:       pool,
-		Auth:       authSvc,
-		Users:      usersSvc,
-		Nodes:      nodeSvc,
-		Commands:   commandSvc,
-		Torrents:   torrentSvc,
-		Trackers:   trackerSvc,
-		Profiles:   profileSvc,
-		Migrations: migrationSvc,
-		Alerts:     alertSvc,
-		Analytics:  analytics.NewService(pool),
-		Events:     emitter,
-		Activities: activityRec,
-		Audit:      auditRec,
-		Settings:   settingsStore,
-		Metrics:    metrics.NewHandler(pool, notifySvc.Collectors()...),
-		Prom:       promquery.New(cfg.PrometheusURL),
+		Logger:          logger,
+		Pool:            pool,
+		Auth:            authSvc,
+		Users:           usersSvc,
+		Nodes:           nodeSvc,
+		Commands:        commandSvc,
+		Torrents:        torrentSvc,
+		Trackers:        trackerSvc,
+		Profiles:        profileSvc,
+		Wishlist:        wishlistSvc,
+		WishlistChecker: wishlistWorker,
+		Migrations:      migrationSvc,
+		Alerts:          alertSvc,
+		Analytics:       analytics.NewService(pool),
+		Events:          emitter,
+		Activities:      activityRec,
+		Audit:           auditRec,
+		Settings:        settingsStore,
+		Metrics:         metrics.NewHandler(pool, notifySvc.Collectors()...),
+		Prom:            promquery.New(cfg.PrometheusURL),
 		// Integration keys come from the catalog (ADR-029), read per call → editable in the
 		// Portal with hot-reload. Seeded from .env on the 1st boot via EnvVar (ADR-023).
 		TMDB: tmdbClient,

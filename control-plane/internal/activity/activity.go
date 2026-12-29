@@ -30,13 +30,26 @@ const (
 	// screenshots failed. Each failure becomes a Feed entry with the sanitized reason
 	// (ADR-040 closed set) and the next host in the queue.
 	KindScreenshotHostFailed = "screenshot_host_failed"
+	// Wishlist Worker activities (ADR-049): film found and queued, new release of a
+	// watched film (one by one or summarized above the cap), film that came out outside the
+	// criteria and so was not downloaded (ADR-050), and a torrent added for an item that
+	// was cancelled at that very moment.
+	KindWishlistGrabbed     = "wishlist_grabbed"
+	KindWishlistNewRelease  = "wishlist_new_release"
+	KindWishlistNewReleases = "wishlist_new_releases"
+	KindWishlistRefused     = "wishlist_refused"
+	KindWishlistOrphaned    = "wishlist_orphaned"
 )
 
 // AllKinds is the canonical vocabulary of the trail — used by the notification catalog
 // (ADR-028) to offer options to the operator with labels. A test in the api package
 // ensures the catalog does not fall behind this list.
 func AllKinds() []string {
-	return []string{KindAdmissionHold, KindAdmissionResume, KindScheduled, KindDownloading, KindSeeding, KindNodeBlocked, KindScreenshotHostFailed}
+	return []string{
+		KindAdmissionHold, KindAdmissionResume, KindScheduled, KindDownloading, KindSeeding, KindNodeBlocked, KindScreenshotHostFailed,
+		KindWishlistGrabbed, KindWishlistNewRelease, KindWishlistNewReleases, KindWishlistRefused,
+		KindWishlistOrphaned,
+	}
 }
 
 // Recorder writes and reads the activity trail in the Cluster State.

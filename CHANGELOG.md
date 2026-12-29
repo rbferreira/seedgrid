@@ -7,6 +7,35 @@ the configuration; each release says how to upgrade.
 
 ## [Unreleased]
 
+### Upgrading
+- **Control Plane:** migrations 00051 and 00052 run on boot (the wishlist tables and its two
+  permissions).
+- **TMDB:** the wishlist needs a TMDB key (Settings, `integrations.tmdb_api_key`) to search and
+  add movies.
+- **Roles:** Publisher, Downloader and Viewer get `wishlist:read`; Publisher and Downloader also
+  get `wishlist:write`; the Administrator already has both.
+- **Notifications:** the wishlist notices are on by default. If you changed `notify.activities`
+  (global or per channel), check the new wishlist kinds there.
+
+### Added
+
+- **Wishlist (#92, ADR-049, ADR-050).** Pick a movie from TMDB and say what you accept
+  (resolution, size, audio, release type, minimum seeders, trackers). The cluster downloads the
+  smallest release that matches, through the normal path.
+  - Every few minutes it reads the newest releases of each tracker, one request per tracker for
+    the whole list; a slower check, movie by movie, is the safety net.
+  - A release that shows up outside the criteria is announced too, with the reason.
+  - A movie you already have can stay on the list just to be told about new releases.
+  - Limits: movies only, UNIT3D trackers only, and the audio filter reads the release name and
+    knows only the Brazilian Portuguese tags.
+
+### Fixed
+
+- **A denied download could show your passkey (#92).** UNIT3D puts it in the download path, and
+  the error message carried that path to the Portal and the log. It is now cut out.
+- **Adding a torrent with no eligible Node (#92)** answered the error and then a second, empty
+  body. It now answers only the error.
+
 ## [0.4.1] — 2026-10-26
 
 One click updates every Agent, and the Publisher reaches the cluster's trackers.

@@ -103,6 +103,27 @@ export const alerts = {
       TORRENT_RESUMED: "Torrent retomado: {torrent}",
     },
     activity: {
+      wishlist_grabbed: "Wishlist: «{movie}» encontrado{where} — entrou na fila de download",
+      wishlist_new_release: "Novo release de «{movie}»{where}: {release}",
+      wishlist_new_releases: {
+        one: "{count} release novo de «{movie}»{where}",
+        other: "{count} releases novos de «{movie}»{where}",
+      },
+      wishlist_orphaned: "Wishlist: torrent adicionado para «{movie}», mas o item deixou de aguardar download no mesmo instante",
+      wishlist_refused: {
+        tracker_not_chosen: "Wishlist: «{movie}» saiu{where}, mas não foi baixado: tracker fora dos escolhidos{more}",
+        low_quality: "Wishlist: «{movie}» saiu{where}, mas não foi baixado: fonte de baixa qualidade ({marker}){more}",
+        resolution_unknown: "Wishlist: «{movie}» saiu{where}, mas não foi baixado: resolução não identificada{more}",
+        resolution_below: "Wishlist: «{movie}» saiu{where}, mas não foi baixado: resolução {resolution} abaixo da mínima {min}{more}",
+        resolution_above: "Wishlist: «{movie}» saiu{where}, mas não foi baixado: resolução {resolution} acima da máxima {max}{more}",
+        size_unknown: "Wishlist: «{movie}» saiu{where}, mas não foi baixado: tamanho desconhecido{more}",
+        size_below: "Wishlist: «{movie}» saiu{where}, mas não foi baixado: tamanho {size} abaixo do mínimo {min_size}{more}",
+        size_above: "Wishlist: «{movie}» saiu{where}, mas não foi baixado: tamanho {size} acima do máximo {max_size}{more}",
+        audio_not_dubbed: "Wishlist: «{movie}» saiu{where}, mas não foi baixado: sem dublagem em português do Brasil identificada no nome{more}",
+        audio_not_subtitled: "Wishlist: «{movie}» saiu{where}, mas não foi baixado: sem legenda em português do Brasil identificada no nome{more}",
+        type_unknown: "Wishlist: «{movie}» saiu{where}, mas não foi baixado: tipo não identificado{more}",
+        type_not_accepted: "Wishlist: «{movie}» saiu{where}, mas não foi baixado: tipo {type} não está entre os aceitos{more}",
+      },
       admission_hold: {
         cap: "Download em hold — teto de admissão atingido",
         slow: "Download em hold — taxa baixa, cedeu o slot",
@@ -129,6 +150,11 @@ export const alerts = {
       seeding: "Completou o download e começou a seedar",
     },
     audit: {
+      wishlist_added: "Adicionou o filme «{movie}» à wishlist",
+      wishlist_watched: "Passou a monitorar os releases de «{movie}»",
+      wishlist_reactivated: "Reativou o item «{movie}» da wishlist",
+      wishlist_updated: "Alterou o item «{movie}» da wishlist",
+      wishlist_removed: "Removeu o filme «{movie}» da wishlist",
       agent_update_requested: "Pediu a atualização do Agent no Node «{node}» ({from} → {to})",
       cluster_mode_changed: {
         full_auto: "Colocou o cluster em modo Full auto (admissão)",

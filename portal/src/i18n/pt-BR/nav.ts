@@ -4,6 +4,7 @@ export const nav = {
   analytics: "Analytics",
   add: "Adicionar Torrent",
   publish: "Publicar",
+  wishlist: "Wishlist",
   explore: "Explorar",
   feed: "Feed",
   alerts: "Alertas & Eventos",

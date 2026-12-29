@@ -32,6 +32,7 @@ Portal
 ├── Cluster
 ├── Nodes
 ├── Torrents
+├── Wishlist  (filmes que o cluster espera e baixa — ADR-049)
 ├── Monitoramento
 ├── Feed  (atividade de orquestração ao vivo — ADR-022; separado de Eventos/Alertas)
 ├── Eventos
@@ -40,7 +41,7 @@ Portal
 ├── Usuários
 └── Administração
 > **Implementado (ago/2026) — organização das telas.** A navegação tem hoje
-> **Dashboard**, **Baixados**, Adicionar Torrent, Publicar, Explorar, Feed,
+> **Dashboard**, **Baixados**, Adicionar Torrent, Publicar, Explorar, Wishlist, Feed,
 > Alertas & Eventos, **Saúde & Métricas**, Auditoria, Usuários e Configurações.
 > O módulo Torrents está dividido em duas telas por estado (fila no Dashboard,
 > acervo em Baixados — ver §20) e a *listagem* de Nodes vive dentro de
@@ -166,9 +167,9 @@ O Portal filtra navegação e ações pelos papéis/permissões do operador aute
 (`GET /api/v1/auth/me`). Papéis de sistema:
 
 - **Administrator** — acesso total; vê tudo, incluindo a página **Usuários**.
-- **Publisher** — publica conteúdo: Adicionar Torrent, Publicar, Explorar. Escolhe os trackers do cluster; não os gerencia (ADR-047).
-- **Downloader** — consome: Explorar e baixar torrents.
-- **Viewer** — somente leitura: Dashboard, Nodes, Explorar, Feed, Alertas, Métricas.
+- **Publisher** — publica conteúdo: Adicionar Torrent, Publicar, Explorar, Wishlist. Escolhe os trackers do cluster; não os gerencia (ADR-047).
+- **Downloader** — consome: Explorar, Wishlist e baixar torrents.
+- **Viewer** — somente leitura: Dashboard, Nodes, Explorar, Wishlist, Feed, Alertas, Métricas.
 
 A página **Usuários** (admin) lista operadores, cria novos (username, senha,
 papéis), edita papéis/status, redefine senhas e desabilita contas. Itens de menu

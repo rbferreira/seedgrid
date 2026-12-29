@@ -2220,6 +2220,141 @@ Who registers a tracker, and who sees it.
 - **ADR-021**: consistent with it. The cluster's tracker account is the one whose slots it counts.
 - **ADR-035**: changes the Publisher's permissions; the role stops "managing trackers".
 
+# **ADR-049**
+
+**Title:** Wishlist: the cluster waits for a movie and downloads it when it shows up
+
+**Status:** Approved — implemented (#92); the check cycle and the notices are amended by ADR-050
+
+**Context**
+Only what is already in a tracker's catalog can be downloaded: the operator opens Explore, searches and clicks. For a movie that is not out yet, or that nobody has uploaded, all that is left is to come back and search again. Radarr and Sonarr solve this with a list of wanted titles and a periodic search.
+
+SeedGrid already has almost every piece: the cluster's trackers with catalog access (ADR-020, ADR-047), adding a torrent with the duplicate and other-version guards, the Scheduler, TMDB as an integration (ADR-029) and the release name parser, which already extracts resolution, type and the audio and subtitle markers.
+
+**Problem**
+How to let the operator say "I want this movie, on these terms" and have the cluster download it on its own when a matching release shows up, without depending on an external tool.
+
+**Alternatives considered**
+1. **Integrate with Radarr/Prowlarr** (SeedGrid becomes their download client). It delivers a wishlist without writing one, but every user would have to install and configure two more services and register the cluster's trackers again there. It goes against not depending on external tools. Rejected.
+2. **Saved text search** (keep an Explore search and repeat it). Simple, but it matches by name: translated titles, years and namesakes lead to the wrong download. Rejected.
+3. **A wishlist of its own, anchored on the TMDB id (adopted).**
+
+**Decision** (alternative 3)
+- A **wishlist item** is one movie, identified by its **TMDB id**, with title, year, poster and release date stored when it is added, in the cluster's language (`notify.language`, ADR-041). The list belongs to **the cluster**, like the trackers: everyone sees the same one.
+- **A Wishlist page in the Portal**, with four tabs:
+  - **My list**: the items, the state of each one and the reason when nothing was downloaded.
+  - **Watching**: the movies with the new-release notice on, managed in one place.
+  - **Coming soon**: upcoming and now-playing movies, from TMDB.
+  - **Search**: any movie on TMDB, whether or not a tracker has it. Each result shows whether it is already on the list.
+- **Criteria per item**, with a cluster default (adding a movie is one click; whoever wants to adjusts it):
+  - minimum and maximum resolution (480p, 720p, 1080p, 2160p);
+  - minimum and maximum size;
+  - audio: any, **dubbed in Brazilian Portuguese** or **subtitled in Brazilian Portuguese**, read from the release name by the same parser that produces the Explore tags;
+  - accepted types (Remux, WEB-DL, WEBRip, Encode, HDTV, full disc), all by default;
+  - minimum seeders (no minimum by default);
+  - cinema recordings and samples (CAM, telesync, telecine, screener, sample, trailer) **refused by default**, with a per-item option to accept them: without that, "the smallest" would be exactly the worst copy;
+  - trackers to search (all by default).
+- A **Wishlist Worker** in the Control Plane. Every `wishlist.check_interval` (default 30 min, minimum 10), for each waiting item and each tracker with an API, it queries the catalog by TMDB id and evaluates each release against the criteria. Resolution and size come from the tracker's fields (resolution falls back to the name when the tracker does not say); type, audio and subtitles come from the release name. A release with no size is always refused. Adding an item runs the first check right away.
+- **When more than one release matches, the smallest wins.** The criteria already say what is acceptable. On equal size, more seeders, then the release id on the tracker.
+- **Is it the same work?** The TMDB id alone is not enough: uploaders get it wrong on remakes and namesakes, and the same integer exists for a movie and for a series. Before evaluating, the Worker drops a release whose TMDB id differs or is missing, whose year is more than 1 away from the movie's, or whose name carries a season or episode mark.
+- **A tracker that ignores the filter:** if the query by TMDB id comes back with releases of other works, the site ignored the filter; SeedGrid uses what belongs to the movie on that page and stops paging through the catalog.
+- **The normal download path:** the Worker adds the torrent the same way Explore does. The Scheduler, the duplicate guards and admission (ADR-021) apply. No shortcut.
+- **One download per item.** Once downloaded, the item becomes "Downloaded" and points to the torrent. There is no later swap for a better version.
+- **Tell me about other releases.** A movie can be **watched**: the Worker keeps querying the trackers and **announces** (Feed and notification) each new release of that movie, without downloading anything. It works for an item the wishlist already downloaded and for a movie that reached the cluster another way (a button in Explore). When the notice is turned on, the releases that already exist are recorded as known and announce nothing; only what shows up later does. That baseline is **per tracker**: a tracker registered later, or one that was down, has its catalog recorded silently on the first query that succeeds. The item's criteria filter which releases deserve a notice.
+- **Transparency:** each item keeps its last check and why nothing was downloaded. It is stored as a **reason code plus parameters** (ADR-041), with an English sentence as the fallback; the Portal writes the text in the reader's language.
+- **Notice on a match:** when a release matches and the torrent is queued, a Feed entry and a notification through the configured channels (ADR-028) name the movie, the release, the size and the tracker. It is a notification type of its own, which the operator turns on and off like the others.
+- **Limits:** a cap on items checked per cycle and a pause between queries; if a tracker answers with a rate limit, it is left out for the rest of the cycle and comes back in the next one.
+- **Item life cycle:** Waiting → Downloaded; Watching (notices only); Cancelled. A cancelled or downloaded item can go back to Waiting; adding a cancelled movie again reactivates the same item. Removing an item also deletes the history of releases seen.
+- **Cluster default criteria:** the tunable `wishlist.default_criteria` (ADR-023). It applies to new items; changing it does not change existing ones.
+- **Permissions (ADR-035):** `wishlist:read` for every role; `wishlist:write` for Administrator, Publisher and Downloader.
+- **Persistence:** the tables `wishlist_items`, `wishlist_releases` (releases already seen per item, so that only new ones are announced) and `wishlist_baselines` (the baseline per tracker). See `Schema.md`.
+
+**Consequences**
+- TMDB becomes necessary for discovery (Coming soon and Search) and for adding a movie. Without the key, the page says how to configure it; nothing else in SeedGrid changes.
+- Dubbed and subtitled are **read from the release name**, as in Explore, because the tracker's API does not return the audio tracks. On a moderated tracker names follow rules and the reading is reliable; a badly named release can be misread, and the reason stays visible on the item.
+
+**Benefits**
+- The cluster gets a movie without anyone coming back to search for it.
+- No external service, and no second copy of the tracker accounts.
+
+**Limitations**
+- **Movies only** in this version. Series need season, episode and pack, in an ADR of their own; the data model already stores the media type.
+- Only trackers with a catalog API: **UNIT3D** today.
+- **A TMDB key is required.**
+- The audio filter reads the release name and **knows only the Brazilian Portuguese tags** (DUAL, DUB, NACIONAL, LEG). Another language means extending the parser or moving the rule to the tracker profile (ADR-037).
+- No quality "upgrade" after the first download.
+
+**Relationship with other ADRs**
+- **ADR-020 / ADR-047**: uses the cluster's trackers and their catalog API.
+- **ADR-021 / ADR-032**: a wishlist download goes through admission and the Scheduler like any other.
+- **ADR-029**: depends on the TMDB integration.
+- **ADR-035**: two new permissions.
+- **ADR-041**: results, rejections and notices are stored as codes and parameters.
+
+# **ADR-050**
+
+**Title:** The wishlist arrives early: the tracker's newest releases and the release notice
+
+**Status:** Approved — implemented (#92)
+
+**Context**
+The wishlist (ADR-049) exists so the cluster joins the swarm of a new release early, while there are still peers to download from it. Searching movie by movie at a long interval falls short in two ways:
+
+- A release can be picked up long after it was published, when the other peers have already finished.
+- A release that shows up outside the criteria (a little above the size cap, say) is refused at every cycle. The reason sits only on the list; nobody is told, and the operator finds out too late to loosen the criteria.
+
+**Problem**
+How to learn about a release minutes after it is published, without one query per movie, and use that lead in the download.
+
+**Alternatives considered**
+1. **Just shorten the interval.** The check makes one query per movie and tracker. A dozen movies every few minutes already spends a good part of a site's rate limit (30 per minute on UNIT3D), and it gets worse with each movie. Rejected.
+2. **The tracker's RSS.** One query for everything new, but it does not arrive earlier: on UNIT3D the feed is cached for as long as the API. It means creating a feed and storing one more key per tracker, and the TMDB id comes inside HTML. Rejected while there is an API; it is the natural path for a tracker that only has RSS.
+3. **IRC announcements.** The fastest (seconds), but they need a permanent connection, one message format per site, and not every tracker offers them. Outside this decision.
+4. **The list of newest releases, through the API already in use (adopted).** The first page of the catalog, unfiltered, carries the latest releases with TMDB id, size, resolution, seeders and the `.torrent` link. One query per tracker serves the whole list.
+
+**Decision** (alternative 4)
+
+*Newest releases*
+- The Wishlist Worker gets a second pass, every `wishlist.news_interval` (default 6 min, minimum 1 min): it reads the **first page** of the catalog of each tracker with an API and matches it against the waiting and watched items. The 6 min default follows the UNIT3D cache: asking sooner returns the same answer.
+- Matching uses the rules of ADR-049 unchanged: same work, movie category, the item's criteria, smallest among those that match.
+- A matching release is downloaded **from that same list**, without a new query per movie: the per-movie answer may be cached and not yet carry the new release.
+- This pass **does not remember what it saw**. A release stays on the page for hours and is evaluated again on every pass, which covers the common case of being born with 0 seeders and matching minutes later. What prevents repetition is the state that already exists: a downloaded item leaves the search, `wishlist_releases` holds back a repeated notice, and a refusal for "other version" is kept in memory.
+- It only acts when there is something to download or announce. It does not record "no release" or move `last_checked_at`: the full check decides the item's result.
+- On a rate-limit answer, the tracker is left out until the next pass.
+
+*Full check*
+- The search per movie goes on, every `wishlist.check_interval`, as the **safety net**: old releases, edited criteria, a controller that was down, a tracker that publishes more than one page between passes.
+- **There is no wait per item.** Each cycle checks the items that have gone longest without a check, up to `wishlist.max_items_per_cycle`. One interval, and it means what it says.
+
+*Release notice*
+- Every followed movie that shows up on a tracker is announced, downloaded or not. Followed means a **waiting** item (with or without the notice of other releases) or a **watch-only** one.
+- If it matches and was downloaded, the existing notice applies (`wishlist_grabbed`). If it matches and the item only watches, `wishlist_new_release`.
+- If it **does not match**, a new activity, `wishlist_refused`, goes to the Feed and the channels (ADR-028): the movie, the release that came closest, the reason as a code with its numbers, the tracker and how many others fell outside the criteria. It is **one notice per pass**, covering all newly refused releases; when a matching one appears in the same pass, the refused ones only go to the history.
+- A refusal for **seeders** alone announces nothing: the number changes by itself and the release is evaluated again on the next pass.
+- After the download, a watched item goes back to the rule of ADR-049: it only announces what matches.
+- What prevents repetition is the history (`wishlist_releases` and the per-tracker baseline), which covers waiting items even without the notice turned on, and records the refused releases already announced. What the tracker already had when the movie joined the list is not a new release and goes in silently.
+- The history is rebuilt when a movie becomes followed again (it was neither waiting nor watched), not when the notice is turned on for a waiting item, which was already followed.
+
+**Consequences**
+- From publication to the torrent in the queue: about 6 minutes on average and 12 in the worst case (the UNIT3D cache, up to 6, plus the interval of 6).
+- The cost on the tracker no longer grows with the list: 10 queries per hour per tracker for the newest releases, plus the full check.
+- No new migration.
+- The two passes share the Worker's loop: a long full check delays the newest-releases one. With a few dozen movies that is seconds.
+
+**Benefits**
+- A long list and frequent checks stop competing.
+- The operator learns that the criteria are too tight on the day of the release, not days later.
+
+**Limitations**
+- Arriving early does not guarantee ratio: it depends on how many peers are still going to download.
+- The tracker's cache is the floor. Going below it takes IRC announcements.
+- Only what the tracker reports counts: a release with a wrong or missing TMDB id is not recognized, as in ADR-049.
+- A failure to download a matching release (no space, a tracker that denies the `.torrent`) remains as the reason on the list; no notice is sent about the failure itself.
+
+**Relationship with other ADRs**
+- **ADR-049**: amends the check cycle (newest releases first, the search per movie as the safety net) and the notices (a release outside the criteria is announced too). Criteria, choice and life cycle do not change.
+- **ADR-028 / ADR-023**: one more activity type and one more tunable.
+
 # **10. Official Template**
 Every ADR must follow a standardized structure.
 Minimum fields:

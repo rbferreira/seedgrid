@@ -24,6 +24,7 @@ var settingsCategoryOrder = []struct {
 	{settings.CatIntegrations, "Integrations"},
 	{settings.CatWorkers, "Workers"},
 	{settings.CatPublish, "Publishing"},
+	{settings.CatWishlist, "Wishlist"},
 }
 
 // settingItem is the projection of a tunable to the panel (metadata + effective value).

@@ -309,6 +309,48 @@ The blocks are a **closed** set (a new block is a code change, not a free-form i
 
 **In export and import.** The file gains the `image_host` key after `description` (or after `taxonomy`, without `description`), **only when the tracker has its own host** — the Document embeds the Profile, so the section is exported without changing the export, and the export goes through the same validation as the import (an invalid section manually written to the database causes the export to fail with `409 profile_not_exportable` and the reason). In the import, the section is **a single unit**, with no per-term origin, and the rule is that of the `manual`, applied to it as a whole: profile **without** its own host → **apply** (`new`); equal → nothing (`same`); **different → protected** (`protected`): it stays as is and `plan.warnings` says it was kept, unless the operator requests `?overwrite=image_host` — then it **replaces** (`replaced`). A file that does not contain the section **does not touch** the profile's section. The plan gains `image_host` — `{status: new | same | protected | replaced, config, current?, overwrites_protected?}`, present only when the file contains the section. The taxonomy and sections come from the same plan, calculated on the locked row, and are written **together**. Audit: the apply operation appends «; image host: applied | replaced on request | kept the operator's | was already equal» **only when the file contained the section**. The operator's key for the host (layer 3) **never** goes into the file: it stays in `trackers` (#193 / ADR-040) and the export only reads `tracker_profiles`.
 
+**Cluster wishlist (ADR-049, ADR-050).** The list of wanted movies belongs to **the cluster**, like the trackers: whoever has `wishlist:read` sees the same list (Viewer included); adding, editing and removing require `wishlist:write` (Administrator, Publisher and Downloader). An item is **one movie anchored on its TMDB id**, with the record (title, original title, year, poster, release date) stored **when it is added**; the record is not editable. Movies only in this version (`media_type` `movie`). Error codes: `wishlist_item_not_found` (404: missing, removed or malformed id), `wishlist_duplicate` (409), `wishlist_invalid_criteria` (400; the message joins every problem found), `movie_not_found` (404), `tmdb_disabled` (503) and `tmdb_failed` (502), besides the general ones (`invalid_body`, `invalid_request`, `unauthorized`, `internal_error`).
+
+- `GET /api/v1/wishlist` — requires `wishlist:read`. Returns `{"data": [item, …]}`, live items, newest first. Optional filters: `?status=WAITING|GRABBED|WATCHING|CANCELLED` (an unknown status is a `400`, not an empty list) and `?watching=true` (watched only). Not audited.
+- `GET /api/v1/wishlist/{id}` — requires `wishlist:read`. Returns the item.
+- `POST /api/v1/wishlist` — requires `wishlist:write`. Body `{"tmdb_id": 123, "criteria": {…}, "watch_releases": false, "watch_only": false}`; only `tmdb_id` is required. The Control Plane looks the id up on TMDB and stores the returned record; the client does **not** send title or year (an unknown field in the body is a `400`). **Absent** `criteria` = the cluster default (`wishlist.default_criteria`, read at that moment and **stored** on the item); any `criteria` sent, even `{}`, **replaces** the default. The item is born `WAITING`; with `watch_only: true` it is born `WATCHING` with `watch_releases: true` (tell me about new releases of a movie that is already in the cluster). If the live item for that `tmdb_id` is `CANCELLED`, the same row is **reactivated** (new state, criteria and record, last check cleared) and the answer is `200` instead of `201`; any other live state is `409 wishlist_duplicate`. Audited: `wishlist_added`, `wishlist_watched` (`watch_only`) or `wishlist_reactivated`.
+- `PUT /api/v1/wishlist/{id}` — requires `wishlist:write`. A patch: an **absent field is not touched**. Body `{"criteria": {…}, "watch_releases": true, "status": "WATCHING"}`. `WAITING`, `WATCHING` and `CANCELLED` can be requested; `GRABBED` belongs to the Worker, and from it the operator can only go back to `WAITING` ("search again", which clears the recorded download and the last check). Asking for the state the item is already in is not an error. `WATCHING` always watches and `CANCELLED` never does (turning the notice on for a cancelled item is a `400`). **Turning the notice off on a `WATCHING` item cancels it**; if `status` comes in the same request, it wins, and `status: WATCHING` with `watch_releases: false` is a `400`. **Different criteria clear the last check**; equal ones do not. Audited with one of the wishlist action codes, according to what changed.
+- `DELETE /api/v1/wishlist/{id}` — requires `wishlist:write`. Soft delete: the movie can be added again, and the item's release history and baselines are deleted in the same transaction. Returns `{"status": "ok"}`. Audited: `wishlist_removed`.
+
+State transitions accepted on `PUT` (any other is a `400 wishlist_invalid_criteria`):
+
+| From \ To | `WAITING` | `WATCHING` | `CANCELLED` |
+|---|---|---|---|
+| `WAITING` | same | yes | yes |
+| `WATCHING` | yes | same | yes |
+| `CANCELLED` | yes | yes | same |
+| `GRABBED` | yes (clears the recorded download) | no | no |
+
+Each item carries `id`, `media_type`, `tmdb_id`, `title`, `original_title`, `year`, `poster_url`, `release_date`, `status`, `watch_releases`, `criteria`, the download fields (`torrent_id`, `grabbed_tracker_id`, `grabbed_release_id`, `grabbed_release_name`, `grabbed_size_bytes`, `grabbed_at`), the last check (`last_checked_at`, `last_result`, `last_reason`, `last_params`, `last_detail`), `created_by` and the timestamps. Empty nullable fields are omitted. `criteria.audio` is `any`, `dubbed` or `subtitled`, and the last two mean Brazilian Portuguese.
+
+`last_result` is `no_release`, `no_match`, `grabbed` or `error`. `last_reason` says why, `last_params` carries the data of the sentence and `last_detail` is the English fallback (ADR-041). Any reason may also carry `unanswered`: the names of the trackers that did not answer in that check.
+
+| `last_reason` | `last_result` | `last_params` |
+|---|---|---|
+| `no_release` | `no_release` | — |
+| `no_match` | `no_match` | `total`, `counts` (releases per rejection group) |
+| `other_version` | `no_match` | `versions` (torrent names, possibly empty) |
+| `grabbed` | `grabbed` | `tracker`, `release` |
+| `already_in_cluster` | `grabbed` | `release` |
+| `no_tracker` | `error` | — (no tracker with an API configured) |
+| `trackers_inactive` | `error` | — (the chosen trackers are not in the cluster) |
+| `trackers_unreachable` | `error` | `detail` |
+| `no_eligible_node` | `error` | `nodes` (blocked by storage, possibly empty) |
+| `no_node_with_space` | `error` | — |
+| `download_failed` | `error` | `detail` |
+| `add_failed` | `error` | `detail` |
+
+**TMDB discovery (ADR-049).** The three listings below require `wishlist:read`, are read-only and need the TMDB key (`integrations.tmdb_api_key`, ADR-029): without it, `503 tmdb_disabled`; a failed query is `502 tmdb_failed`. All accept `?page=N` (minimum 1) and return `{"movies": […], "page": N, "total_pages": M}`, each movie with `tmdb_id`, `title`, `original_title`, `year`, `release_date`, `overview` and `poster_url`, **plus `wishlist`**: `null` when the movie is not on the list, or `{"id": "…", "status": "…", "watch_releases": bool}`.
+
+- `GET /api/v1/wishlist/upcoming` — upcoming releases. The region comes from `wishlist.tmdb_region` (default `US`; empty = no region filter).
+- `GET /api/v1/wishlist/now-playing` — movies now playing, same region.
+- `GET /api/v1/wishlist/search?q=…&year=…` — search by title; `year` is optional. Without `q`, an empty page, with no call to TMDB.
+
 # **8. Node API**
 Responsible for communication between the Agent and the Control Plane.
 Planned operations:
@@ -496,8 +538,8 @@ System roles:
 | Role | Access |
 |---|---|
 | `Administrator` | Total (wildcard) |
-| `Publisher` | Publishes content: torrents and publishing to the cluster's trackers |
-| `Downloader` | Reads and downloads content |
+| `Publisher` | Publishes content: torrents and publishing to the cluster's trackers; manages the wishlist |
+| `Downloader` | Reads and downloads content; manages the wishlist |
 | `Viewer` | Read-only |
 
 User management endpoints (require `users:read`/`users:write`, admin):

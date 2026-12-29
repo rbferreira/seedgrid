@@ -24,9 +24,9 @@ Authenticated operators act according to their assigned role:
 | Role | Can do | Cannot do |
 |---|---|---|
 | **Administrator** | Everything (wildcard), including user management | — |
-| **Publisher** | Add/remove/migrate torrents, publish to the tracker, generate screenshots, manage trackers | Manage users, change settings, change cluster mode |
-| **Downloader** | Explore, add torrents for own download, download (download-ticket) | Publish, remove torrents, manage trackers/users |
-| **Viewer** | Read-only: dashboard, nodes, torrents, alerts, feed, metrics, health | Any mutation |
+| **Publisher** | Add/remove/migrate torrents, publish to the tracker, generate screenshots, manage trackers, manage the wishlist | Manage users, change settings, change cluster mode |
+| **Downloader** | Explore, add torrents for own download, download (download-ticket), manage the wishlist | Publish, remove torrents, manage trackers/users |
+| **Viewer** | Read-only: dashboard, nodes, torrents, alerts, feed, metrics, health, wishlist | Any mutation |
 
 Rules:
 
@@ -43,6 +43,10 @@ Rules:
 6. **Creating .torrent from local content** (`POST /torrents/create`) requires
    `torrents:build` — the `Downloader` adds torrents for their own download
    (`torrents:create`), and does not publish content.
+7. **Wishlist** (ADR-049, migration `00052`): `wishlist:read` for Publisher,
+   Downloader and Viewer; `wishlist:write` for Publisher and Downloader (the
+   Administrator has both through the wildcard). The list belongs to the cluster: the Viewer
+   sees the items and the release listings, and adds or changes nothing.
 
 # **2. Configuration Precedence (ADR-023)**
 
@@ -214,10 +218,10 @@ Sends Alerts/Events/orchestration outside the Portal (Telegram, Discord, generic
 | `notify.alerts_min_severity` | `WARNING` | enum `OFF/CRITICAL/WARNING/INFO` | Severity floor for notified Alerts. OFF disables the track without affecting the channels. |
 | `notify.alerts_on_resolve` | `true` | bool | Also notifies when the Alert **resolves** (Node is back, storage recovered). |
 | `notify.events` | *(empty)* | **multi** (checkboxes) | Events to notify. Persisted as a CSV of codes, but the panel shows **boxes with PT-BR labels** (the operator does not type `TORRENT_RECHECK`). Options = `events.NotifiableCodes()`; empty = none. |
-| `notify.activities` | *(empty)* | **multi** (checkboxes) | Orchestration decisions to notify. Same here, friendly labels; options = `activity.AllKinds()`. ⚠️ High volume. |
+| `notify.activities` | `wishlist_grabbed,wishlist_new_release,wishlist_new_releases,wishlist_refused,wishlist_orphaned` | **multi** (checkboxes) | Orchestration decisions and wishlist notices to send. Friendly labels; options = `activity.AllKinds()`. The wishlist kinds are on by default; the admission and scheduling ones are off (high volume). |
 | `notify.rate_limit_per_min` | `20` | integer | Anti-flood ceiling **for Events and Activities**. Excess is discarded, counted in the log and in the `seedgrid_notify_suppressed_total` metric. 0 = no limit. ⚠️ **Alerts do not count towards this ceiling** (see below). |
 
-**Filters per channel.** Each channel repeats the same set of keys, prefixed by `notify.<canal>.` (`telegram`, `discord`, `webhook`): `custom`, `alerts_min_severity`, `alerts_on_resolve`, `events`, `activities`, `rate_limit_per_min`. The **`custom`** toggle (default `false`) decides whether the channel uses its own filters or the global ones — a channel without it behaves exactly as before routing existed.
+**Filters per channel.** Each channel repeats the same set of keys, prefixed by `notify.<canal>.` (`telegram`, `discord`, `webhook`): `custom`, `alerts_min_severity`, `alerts_on_resolve`, `events`, `activities`, `rate_limit_per_min`. The **`custom`** toggle (default `false`) decides whether the channel uses its own filters or the global ones — a channel without it behaves exactly as before routing existed. The per-channel default of `activities` repeats the global one (wishlist kinds on), so that turning on a channel's own filters does not silence the wishlist by accident.
 
 It exists because, without it, **every configured channel receives everything** that passes the Cluster filter: it was impossible to send only the IPv6 change to the webhook that triggers an automation without the endpoint also receiving everything the Cluster notifies. `custom` is an explicit toggle, not "empty = inherits", because empty **already has a meaning** in the tracks (empty list = no Events).
 
@@ -229,9 +233,9 @@ It exists because, without it, **every configured channel receives everything** 
 >
 > **Audit is left out** (these are the operator's own actions — notifying would be an echo). The value of a secret field is **not** audited (the fact of the change is audited). The "Send test" button (`POST /api/v1/notify/test`) proves delivery before the first incident. Best-effort: an external channel being down **never** breaks the flow that generated the fact.
 >
-> **Icon color (Telegram/Discord)** — 🟢 green = explicit success (`Severity: SUCCESS`: "seeding" Activity, `TORRENT_MIGRATED` and `NODE_REGISTERED` Events, and resolved Alert); 🔴 red = `CRITICAL`; 🟠 orange = `WARNING` (e.g., aborted torrent migration, full/saturated disk, Engine restart, `NODE_DELETED` — removing a Node is too serious to be blue); 🔵 blue = default (`INFO` or missing severity — never turns green by omission). The body is `Título` + the template `Fields` (`Rótulo: valor`, in order) + `Node: <hostname>` + `Data:` at the end (the `Node` comes **after** the `Fields`: right below the title the hostname was read as if it were the file name) (skipped when a Field already covers it, e.g., "Completed at"). `Node` is always the **hostname**, resolved by a simple query (`SELECT hostname FROM nodes WHERE id=$1`) at the emission point — the same pattern the Alert Worker already used — never the raw Node UUID.
+> **Icon color (Telegram/Discord)** — 🟢 green = explicit success (`Severity: SUCCESS`: "seeding" and `wishlist_grabbed` Activities, `TORRENT_MIGRATED` and `NODE_REGISTERED` Events, and resolved Alert); 🔴 red = `CRITICAL`; 🟠 orange = `WARNING` (e.g., aborted torrent migration, full/saturated disk, Engine restart, `NODE_DELETED` — removing a Node is too serious to be blue); 🔵 blue = default (`INFO` or missing severity — never turns green by omission). The body is `Título` + the template `Fields` (`Rótulo: valor`, in order) + `Node: <hostname>` + `Data:` at the end (the `Node` comes **after** the `Fields`: right below the title the hostname was read as if it were the file name) (skipped when a Field already covers it, e.g., "Completed at"). `Node` is always the **hostname**, resolved by a simple query (`SELECT hostname FROM nodes WHERE id=$1`) at the emission point — the same pattern the Alert Worker already used — never the raw Node UUID.
 >
-> **Every notifiable Alert/Event/Activity has a structured template** in `notify/hooks.go` (`applyAlertTemplate`/`applyEventTemplate`/`applyActivityTemplate`) — not just a handful of examples. Activities: **seeding** (Name/Size/Added at/Completed at, success); admission_hold/scheduled get Reason (and scheduled also gets Score/Candidates); downloading/admission_resume get at least File. Events: TORRENT_CREATED/PAUSED/RESUMED/RECHECK/RESEEDED/PUBLISHED_EXTERNAL, the three migration phases (STARTED/MIGRATED with Origin-Destination/FAILED with Reason), TORRENT_REMOVED (Author: `"SeedGrid"` in automatic reconciliation, operator's username in manual removal via the Portal), NODE_REGISTERED/DELETED, ENGINE_RESTART, AGENT_UPDATE and STORAGE_RECOVERY — all with File/Node/specific fields instead of a single sentence. Alerts: NODE_STORAGE (Detail), NODE_DISK_FULL (Missing/Minimum floor), DISK_IO_SATURATED (Utilization) and STORAGE_RECOVERY_FAILED (Step/Attempt) add fields to the standard body (NODE_OFFLINE doesn't need to — the Title already says it all).
+> **Every notifiable Alert/Event/Activity has a structured template** in `notify/hooks.go` (`applyAlertTemplate`/`applyEventTemplate`/`applyActivityTemplate`) — not just a handful of examples. Activities: **seeding** (Name/Size/Added at/Completed at, success); the wishlist kinds have templates of their own, without the torrent File field (`16 - Alerting.md` §51); admission_hold/scheduled get Reason (and scheduled also gets Score/Candidates); downloading/admission_resume get at least File. Events: TORRENT_CREATED/PAUSED/RESUMED/RECHECK/RESEEDED/PUBLISHED_EXTERNAL, the three migration phases (STARTED/MIGRATED with Origin-Destination/FAILED with Reason), TORRENT_REMOVED (Author: `"SeedGrid"` in automatic reconciliation, operator's username in manual removal via the Portal), NODE_REGISTERED/DELETED, ENGINE_RESTART, AGENT_UPDATE and STORAGE_RECOVERY — all with File/Node/specific fields instead of a single sentence. Alerts: NODE_STORAGE (Detail), NODE_DISK_FULL (Missing/Minimum floor), DISK_IO_SATURATED (Utilization) and STORAGE_RECOVERY_FAILED (Step/Attempt) add fields to the standard body (NODE_OFFLINE doesn't need to — the Title already says it all).
 
 ## 3.1.3 Third-party integrations (`integrations.*`) — ADR-029
 
@@ -443,6 +447,52 @@ here: the rules from `13 - API.md` ("Closed format and validation") and ADR-040 
 > tracker only enters the chain if the profile's current host is **exactly** the saved one; otherwise it is skipped
 > with the reason "key registered for another host". This is what prevents an imported profile from changing the
 > `upload_url` and taking the key along.
+
+## 3.7 Wishlist (`wishlist.*`) — ADR-049, ADR-050
+
+Parameters of the cluster's wishlist, in `control-plane/internal/settings/catalog.go`.
+
+| Rule (key) | Default | Unit | Seed env | Description / rationale |
+|---|---|---|---|---|
+| `wishlist.default_criteria` | `{}` | JSON | `SEEDGRID_WISHLIST_DEFAULT_CRITERIA` | The criteria a new item gets when it does not send its own (`min_resolution`, `max_resolution`, `min_size_bytes`, `max_size_bytes`, `audio`, `types`, `allow_low_quality`, `min_seeders`, `tracker_ids`); the zero of each field = no restriction. Read **when the item is added** and stored on it. |
+| `wishlist.tmdb_region` | `US` | ISO 3166-1 code (2 letters) | `SEEDGRID_WISHLIST_TMDB_REGION` | Country passed to TMDB (`region`) for the "Coming soon" and "Now playing" lists. Empty = no region filter. |
+| `wishlist.check_interval` | `30m` | duration (10 min – 24 h) | `SEEDGRID_WISHLIST_CHECK_INTERVAL` | Interval of the full check, movie by movie: the safety net of the newest-releases pass. Hot reload; the Worker's health-monitoring interval is set at startup and only changes on restart. |
+| `wishlist.news_interval` | `6m` | duration (1 min – 24 h) | — | Interval of the newest-releases pass (ADR-050): first page of each tracker, one query per tracker. UNIT3D caches the answer for 5 to 6 minutes. Hot reload. |
+| `wishlist.max_items_per_cycle` | `50` | items (1 – 1000) | — | Movies checked per cycle, longest without a check first. |
+| `wishlist.request_pause` | `2s` | duration (0 – 1 min) | — | Pause between queries to a tracker (catalog pages and items of the cycle). `0s` = none. |
+| `wishlist.max_pages` | `3` | pages (1 – 20) | — | Catalog pages read per movie and tracker. |
+
+**Item state rules (not parameterized),** in `control-plane/internal/wishlist` (`store.go`):
+
+| Rule | Where | Rationale |
+|---|---|---|
+| An item is born `WAITING`; with `watch_only` it is born `WATCHING` with the notice on | `Add` | A movie already in the cluster has nothing to download. |
+| Operator transitions: `WAITING`/`WATCHING`/`CANCELLED` among themselves and `GRABBED → WAITING` | `Update` | `GRABBED` is set by the Worker; going back is "search again" and clears the recorded download. |
+| Adding a `CANCELLED` movie again reactivates the same row and clears its history; any other live state is a duplicate | `Add` | Two concurrent clicks cannot create two rows, and what came out meanwhile does not flood the Feed. |
+| Following again a movie that was not followed (neither `WAITING` nor watched) clears `wishlist_releases` and `wishlist_baselines`; turning the notice on for a `WAITING` item does not | `Update` | The baseline is rebuilt silently. A waiting item is already followed (ADR-050). |
+| `WATCHING` always watches, `CANCELLED` never; turning the notice off on a watch-only item cancels it | `Update` + constraints of `00051` | Without the notice the item has no reason to exist. |
+| Different criteria clear the last check | `Update` | The stored reason was evaluated against the old criteria. |
+| Removing an item deletes its history in the same transaction | `Delete` | The soft delete does not fire the cascade. |
+
+**Check rules (not parameterized),** in `control-plane/internal/wishlist` (`worker.go`):
+
+| Rule | Where | Rationale |
+|---|---|---|
+| Queue: live items `WAITING` or watched, never checked first, then the longest without a check. There is no wait per item | `Due` | One interval, and it means what it says. |
+| Newest-releases pass: first page of each tracker against **all** those items, downloading from that list; without a matching release it records no result and does not advance `last_checked_at`; it never sets a baseline | `News` | Arrive early with one query per tracker; the item's result is about the whole catalog, which only the full check sees. |
+| One check per item at a time (in-memory lock); a request that finds it locked goes back to the queue once | `tryLock` | The cycle and the immediate check could download the same movie twice. |
+| Before adding, the item is read again; after adding, if it cannot be marked, the torrent is kept and `wishlist_orphaned` is announced | `grab`, `recordGrab` | Whoever cancelled meanwhile wins, and a torrent that got in is never lost silently. |
+| A tracker that answers with a rate limit is left out of the rest of the cycle; an item none of whose trackers was queried stays as it was | `checkItem` | Insisting spends the quota being waited for. |
+| `tracker_ids` narrows the trackers queried; if none is in the cluster, `trackers_inactive` | `selected` | Not to be confused with an empty catalog. |
+| Only the same work (TMDB id, year ±1, no series mark) and, when the profile says, a movie category | `SameWork` | Uploaders get the id wrong. |
+| A failing tracker does not take down the others; its name goes in `unanswered` | `mark` | "None dubbed" would hide that a tracker did not answer. |
+| Per-tracker baseline only on a **complete** listing (not cut at `max_pages`, filter not ignored); without a baseline that tracker announces nothing | `announce` | Old releases must not come back as new. |
+| Notices are recorded before being sent; above 5 new releases of one item, one summary | `announceNew` | Losing a notice is better than repeating it every cycle. |
+| A release outside the criteria, for a `WAITING` or `WATCHING` item: **one** `wishlist_refused` per pass; a refusal for seeders alone is not recorded; a `GRABBED` item never announces refusals | `announceRefused` | Criteria that are too tight must show up on the day of the release. |
+| Choice: the smallest that matches; on a tie, more seeders, then tracker and release id | `Pick` | The criteria already say what is acceptable. |
+| "Other version already in the cluster": no download, and the release is skipped for 24 h or until the item is edited | `grab` | It is the operator's decision; retrying every cycle wastes queries. |
+| A release failure (denied, invalid or timed-out `.torrent`) tries the next best, up to 3 attempts; a cluster failure (no eligible Node, no space) stops at the first | `grab` | A bad release must not cost the others their turn; a cluster failure is not fixed by another release. |
+| No token, passkey, download link or URL with a credential in the item, the history, logs or notices | `redact`, `withoutLink` | Raw tracker errors can carry them. |
 
 # **4. Validation**
 

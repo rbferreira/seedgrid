@@ -106,6 +106,7 @@ const CATEGORY_BLURB_KEY: Record<string, Key> = {
   integrations: "settings.settings.categories.integrations",
   workers: "settings.settings.categories.workers",
   publish: "settings.settings.categories.publish",
+  wishlist: "settings.settings.categories.wishlist",
 };
 
 // "Filled" for badge/state purposes: secret → has_value; text → not empty.

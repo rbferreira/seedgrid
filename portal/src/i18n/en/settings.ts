@@ -18,6 +18,7 @@ export const settings: Catalog["settings"] = {
       integrations: "Third-party service keys. They live here, never in code — they're yours.",
       workers: "Pace of the Control Plane's internal loops.",
       publish: "Content publishing to trackers.",
+      wishlist: "Movies the Cluster looks for and downloads on its own. The default criteria have their own editor on the Wishlist page.",
     },
     subsections: {
       notify: {
@@ -105,6 +106,36 @@ export const settings: Catalog["settings"] = {
     },
   },
   specs: {
+    wishlist: {
+      default_criteria: {
+        label: "Default wishlist criteria",
+        description: "JSON with the criteria a new item gets when it does not bring its own (same fields as the item: min_resolution, max_resolution, min_size_bytes, max_size_bytes, audio, types, allow_low_quality, min_seeders, tracker_ids). Changing the default does not touch items already created.",
+      },
+      tmdb_region: {
+        label: "Release region",
+        description: "Country code (ISO 3166-1, two letters) used by the wishlist's \"Upcoming\" and \"Now playing\" lists. Empty = no region filter.",
+      },
+      check_interval: {
+        label: "Full check interval",
+        description: "How often the Wishlist Worker searches the trackers' whole catalog for each movie on the list. It is the safety net of the latest releases check: it catches old releases and edited criteria. The Worker health monitoring interval is fixed at startup and only changes when the controller restarts.",
+      },
+      news_interval: {
+        label: "Latest releases interval",
+        description: "How often to read the latest releases published on each tracker and match them against the list. It is one query per tracker, however many movies there are. UNIT3D caches the answer for about 5 minutes: below that the same list comes back.",
+      },
+      max_items_per_cycle: {
+        label: "Movies checked per cycle",
+        description: "Cap of items checked in each full check, the longest unchecked first. The ones left out go in the next cycle.",
+      },
+      request_pause: {
+        label: "Pause between tracker queries",
+        description: "Wait between queries to a tracker's catalog, to stay under the site's rate limit. 0 = no pause.",
+      },
+      max_pages: {
+        label: "Catalog pages per movie and tracker",
+        description: "Cap of catalog pages read per movie on each tracker. A movie with many releases may have its catalog cut here; the rest is left for the next check.",
+      },
+    },
     admission: {
       interval: {
         label: "Evaluation interval",
@@ -259,8 +290,8 @@ export const settings: Catalog["settings"] = {
         description: "Everyday cluster events. Check what you want to receive; with nothing checked, none are sent.",
       },
       activities: {
-        label: "Orchestration decisions to notify",
-        description: "What SeedGrid does on its own to balance downloads. ⚠️ Usually happens many times per hour — leave unchecked unless you want to follow closely.",
+        label: "Orchestration and wishlist decisions to notify",
+        description: "What SeedGrid does on its own to balance downloads and follow the wishlist. The wishlist notices are on by default; admission and scheduling decisions happen many times per hour and are off.",
       },
       language: {
         label: "Notification language",
@@ -412,8 +443,8 @@ export const settings: Catalog["settings"] = {
       description: "Only applies when custom filters are enabled. If nothing is selected, no events are sent on this channel.",
     },
     activities: {
-      label: "{channel} — orchestration decisions",
-      description: "Only applies when custom filters are enabled. If nothing is selected, none are sent on this channel.",
+      label: "{channel} — orchestration and wishlist decisions to notify",
+      description: "Only applies when custom filters are enabled. The wishlist notices are on by default, as in the general filter; admission and scheduling decisions happen many times per hour and are off. With nothing checked, none is sent to this channel.",
     },
     rate_limit_per_min: {
       label: "{channel} — messages per minute cap",
@@ -439,6 +470,11 @@ export const settings: Catalog["settings"] = {
       STORAGE_RECOVERY: "Node disk reconnected",
     },
     activity: {
+      wishlist_grabbed: "Wishlist: movie found and queued",
+      wishlist_new_release: "Wishlist: new release of a watched movie",
+      wishlist_new_releases: "Wishlist: summary of several new releases",
+      wishlist_refused: "Wishlist: movie is out, but outside the criteria",
+      wishlist_orphaned: "Wishlist: torrent added for a cancelled item",
       admission_hold: "Download paused to free a slot",
       admission_resume: "Download resumed when slot opened",
       scheduled: "Torrent assigned to Node",
@@ -449,6 +485,7 @@ export const settings: Catalog["settings"] = {
     },
   },
   categoryNames: {
+    wishlist: "Wishlist",
     admission: "Admission",
     agent: "Agent / Engine",
     alerting: "Alerts",

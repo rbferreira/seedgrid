@@ -19,6 +19,7 @@ const NAV: NavItem[] = [
   { path: "/add", labelKey: "nav.add", icon: "＋", perm: "torrents:create" },
   { path: "/publish", labelKey: "nav.publish", icon: "📤", perm: "torrents:publish" },
   { path: "/explore", labelKey: "nav.explore", icon: "🧭", perm: "torrents:read" },
+  { path: "/wishlist", labelKey: "nav.wishlist", icon: "⭐", perm: "wishlist:read" },
   { path: "/feed", labelKey: "nav.feed", icon: "✨", perm: "activities:read" },
   { path: "/alerts", labelKey: "nav.alerts", icon: "🔔", perm: "alerts:read" },
   { path: "/health", labelKey: "nav.health", icon: "❤", perm: "metrics:read", match: ["/nodes"] },
@@ -28,9 +29,11 @@ const NAV: NavItem[] = [
 ];
 
 // isActive: highlights the item whose route matches (or is an ancestor, for detail pages), as well
-// as the routes declared in `match`.
+// as the routes declared in `match`. The query is not part of the route: the Wishlist tabs live
+// in #/wishlist?tab=… and the menu item stays lit on any of them.
 function isActive(route: string, path: string, match: string[] = []): boolean {
-  const hit = (p: string) => route === p || route.startsWith(p + "/");
+  const base = route.split("?")[0];
+  const hit = (p: string) => base === p || base.startsWith(p + "/");
   return hit(path) || match.some(hit);
 }
 
