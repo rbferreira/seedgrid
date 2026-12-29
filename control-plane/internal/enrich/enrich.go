@@ -466,29 +466,26 @@ func pickGame(list []igdb.Game, query string) (igdb.Game, bool) {
 		}
 		return igdb.Game{}, false
 	}
-	// Stores the INDEX of the weak candidate, not a pointer to the element: pointing
-	// into a slice passed as a parameter is fragile (and gosec complains).
-	common := -1
+	var weak igdb.Game
+	hasWeak := false
 	for i := range list {
-		if titleMatches(query, list[i].Name) {
-			return list[i], true
+		g := list[i]
+		if titleMatches(query, g.Name) {
+			return g, true
 		}
 		// Last resort, and only for GAME: a significant token in common. It's valid because
 		// there is no author to cross-reference and IGDB sometimes indexes the collection instead of the
 		// standalone title ("Ratchet & Clank 1 2 3" → "Ratchet & Clank Collection").
-		if common < 0 {
-			for _, t := range keyTokens(list[i].Name) {
+		if !hasWeak {
+			for _, t := range keyTokens(g.Name) {
 				if containsToken(q, t) {
-					common = i
+					weak, hasWeak = g, true
 					break
 				}
 			}
 		}
 	}
-	if common >= 0 {
-		return list[common], true
-	}
-	return igdb.Game{}, false
+	return weak, hasWeak
 }
 
 // bookCandidate is the minimum the guard needs from any book provider — the
