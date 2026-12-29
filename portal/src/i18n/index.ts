@@ -157,10 +157,16 @@ const getSnapshot = () => currentLang;
 // language switch along with the component that renders it.
 export type TFn = (key: Key, params?: Params) => string;
 
+// One t per language, built once: pages have `t` among the dependencies of their load, and a new
+// function per render made them reload nonstop (#95).
+const translators: Record<Lang, TFn> = {
+  "pt-BR": (key, params) => translate("pt-BR", key, params),
+  en: (key, params) => translate("en", key, params),
+};
+
 // useT: hook that returns t(key, params?) bound to the current language and subscribes the component.
 export function useT(): TFn {
-  const lang = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  return (key, params) => translate(lang, key, params);
+  return translators[useSyncExternalStore(subscribe, getSnapshot, getSnapshot)];
 }
 
 // rich: the phrase with markup inside it, in two forms:

@@ -3,7 +3,7 @@ import { ptBR } from "./pt-BR";
 import { en } from "./en";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { detectLang, isPlural, render, rich, translate } from "./index";
+import { detectLang, getLang, isPlural, render, rich, setLang, translate, useT, type TFn } from "./index";
 import type { Plural } from "./types";
 
 // Recursively traverses a catalog object and returns [path, value][] of the leaves.
@@ -196,5 +196,29 @@ describe("translate", () => {
     expect(translate("en", "login.submit")).toBe("Sign in");
     expect(translate("pt-BR", "nav.downloaded")).toBe("Baixados");
     expect(translate("en", "nav.downloaded")).toBe("Downloaded");
+  });
+});
+
+describe("useT", () => {
+  // Pages have `t` among the dependencies of their load: a new function per render is a new
+  // request per render (#95).
+  it("returns the same function on every render, and another one when the language changes", () => {
+    const seen: TFn[] = [];
+    const Probe = () => {
+      seen.push(useT());
+      return null;
+    };
+    const before = getLang();
+    try {
+      for (const lang of ["en", "en", "pt-BR"] as const) {
+        setLang(lang);
+        renderToStaticMarkup(createElement(Probe));
+      }
+    } finally {
+      setLang(before);
+    }
+    expect(seen[1]).toBe(seen[0]);
+    expect(seen[2]).not.toBe(seen[0]);
+    expect(seen[2]("common.cancel")).toBe(translate("pt-BR", "common.cancel"));
   });
 });
