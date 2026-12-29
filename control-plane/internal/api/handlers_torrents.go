@@ -85,6 +85,7 @@ func handleAddTorrent(d Deps) http.HandlerFunc {
 			return
 		case errors.Is(err, scheduler.ErrNoEligibleNode):
 			httpx.WriteErrorParams(w, http.StatusConflict, "no_eligible_node", noEligibleNodeMessage(err), noEligibleNodeParams(err))
+			return
 		case errors.Is(err, scheduler.ErrNoNodeWithSpace):
 			httpx.WriteErrorParams(w, http.StatusConflict, "no_node_with_space", noNodeWithSpaceMessage(err), noNodeWithSpaceParams(err))
 			return

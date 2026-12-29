@@ -41,6 +41,7 @@ const (
 	CatAgent        Category = "agent"
 	CatNotify       Category = "notify"
 	CatIntegrations Category = "integrations"
+	CatWishlist     Category = "wishlist"
 )
 
 // Spec describes a tunable: metadata for seeding, validation, and display in the dashboard.
@@ -131,7 +132,16 @@ var activityChoices = []Choice{
 	{"seeding", "Torrent started seeding"},
 	{"node_blocked", "Torrent could not be scheduled (Node disk failing)"},
 	{"screenshot_host_failed", "Image host failed to upload screenshot"},
+	{"wishlist_grabbed", "Wishlist: movie found and queued"},
+	{"wishlist_new_release", "Wishlist: new release of a watched movie"},
+	{"wishlist_new_releases", "Wishlist: summary of several new releases"},
+	{"wishlist_refused", "Wishlist: movie is out, but outside the criteria"},
+	{"wishlist_orphaned", "Wishlist: torrent added for a cancelled item"},
 }
+
+// defaultActivities: the wishlist notices are on out of the box, unlike the orchestration
+// decisions, which happen many times per hour.
+const defaultActivities = "wishlist_grabbed,wishlist_new_release,wishlist_new_releases,wishlist_refused,wishlist_orphaned"
 
 var baseCatalog = []Spec{
 	// ── Download admission (#21, #22, ADR-021) ────────────────────────────────
@@ -399,9 +409,9 @@ var baseCatalog = []Spec{
 	},
 	{
 		Key: "notify.activities", Kind: KindString, Category: CatNotify, Multi: true,
-		Label:       "Orchestration decisions to notify",
-		Description: "What SeedGrid does on its own to balance downloads. ⚠️ Usually happens many times per hour — leave unchecked unless you want to follow closely.",
-		Default:     "", EnvVar: "SEEDGRID_NOTIFY_ACTIVITIES",
+		Label:       "Orchestration and wishlist decisions to notify",
+		Description: "What SeedGrid does on its own to balance downloads and follow the wishlist. The wishlist notices are on by default; admission and scheduling decisions happen many times per hour and are off.",
+		Default:     defaultActivities, EnvVar: "SEEDGRID_NOTIFY_ACTIVITIES",
 		Choices: activityChoices,
 	},
 	{
@@ -606,6 +616,64 @@ var baseCatalog = []Spec{
 		Default:     "4", EnvVar: "SEEDGRID_SCREENSHOT_COUNT",
 		Min: f64(1), Max: f64(10),
 	},
+	// ── Wishlist (ADR-049) ────────────────────────────────────────────────────
+	{
+		Key: "wishlist.default_criteria", Kind: KindString, Category: CatWishlist,
+		Label: "Default wishlist criteria",
+		Description: "JSON with the criteria a new item gets when it does not bring its own (same fields as the item: " +
+			"min_resolution, max_resolution, min_size_bytes, max_size_bytes, audio, types, allow_low_quality, " +
+			"min_seeders, tracker_ids). Changing the default does not touch items already created.",
+		Default: "{}", EnvVar: "SEEDGRID_WISHLIST_DEFAULT_CRITERIA",
+	},
+	{
+		Key: "wishlist.tmdb_region", Kind: KindString, Category: CatWishlist,
+		Label: "Release region",
+		Description: "Country code (ISO 3166-1, two letters) used by the wishlist's \"Upcoming\" and " +
+			"\"Now playing\" lists. Empty = no region filter.",
+		Default: "US", EnvVar: "SEEDGRID_WISHLIST_TMDB_REGION",
+	},
+	{
+		Key: "wishlist.check_interval", Kind: KindDuration, Category: CatWishlist,
+		Label: "Full check interval",
+		Description: "How often the Wishlist Worker searches the trackers' whole catalog for each movie on the list. " +
+			"It is the safety net of the latest releases check: it catches old releases and edited criteria. " +
+			"The Worker health monitoring interval is fixed at startup and only changes when the controller restarts.",
+		Default: "30m", EnvVar: "SEEDGRID_WISHLIST_CHECK_INTERVAL",
+		Min: f64(600), Max: f64(86400),
+	},
+	{
+		Key: "wishlist.news_interval", Kind: KindDuration, Category: CatWishlist,
+		Label: "Latest releases interval",
+		Description: "How often to read the latest releases published on each tracker and match them against the list. " +
+			"It is one query per tracker, however many movies there are. UNIT3D caches the answer for about 5 minutes: " +
+			"below that the same list comes back.",
+		Default: "6m", EnvVar: "",
+		Min: f64(60), Max: f64(86400),
+	},
+	{
+		Key: "wishlist.max_items_per_cycle", Kind: KindInt, Category: CatWishlist,
+		Label: "Movies checked per cycle",
+		Description: "Cap of items checked in each full check, the longest unchecked first. " +
+			"The ones left out go in the next cycle.",
+		Default: "50", EnvVar: "",
+		Min: f64(1), Max: f64(1000),
+	},
+	{
+		Key: "wishlist.request_pause", Kind: KindDuration, Category: CatWishlist,
+		Label: "Pause between tracker queries",
+		Description: "Wait between queries to a tracker's catalog, to stay under the site's rate limit. " +
+			"0 = no pause.",
+		Default: "2s", EnvVar: "",
+		Min: f64(0), Max: f64(60),
+	},
+	{
+		Key: "wishlist.max_pages", Kind: KindInt, Category: CatWishlist,
+		Label: "Catalog pages per movie and tracker",
+		Description: "Cap of catalog pages read per movie on each tracker. A movie with many releases " +
+			"may have its catalog cut here; the rest is left for the next check.",
+		Default: "3", EnvVar: "",
+		Min: f64(1), Max: f64(20),
+	},
 }
 
 // notifyChannels are the telemetry channels that accept their own filters.
@@ -659,9 +727,11 @@ func channelOverrideSpecs() []Spec {
 			},
 			Spec{
 				Key: p + "activities", Kind: KindString, Category: CatNotify, Multi: true,
-				Label:       ch.label + " — orchestration decisions",
-				Description: "Only applies when custom filters are enabled. If nothing is checked, none are sent on this channel.",
-				Default:     "", Choices: activityChoices,
+				Label: ch.label + " — orchestration and wishlist decisions to notify",
+				Description: "Only applies when custom filters are enabled. The wishlist notices are on by default, " +
+					"as in the general filter; admission and scheduling decisions happen many times per hour and are off. " +
+					"With nothing checked, none is sent to this channel.",
+				Default: defaultActivities, Choices: activityChoices,
 			},
 			Spec{
 				Key: p + "rate_limit_per_min", Kind: KindInt, Category: CatNotify,

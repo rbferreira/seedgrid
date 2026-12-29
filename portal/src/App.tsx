@@ -12,6 +12,7 @@ import { Feed } from "./pages/Feed";
 import { HealthStatus } from "./pages/HealthStatus";
 import { AddTorrent, Publish } from "./pages/AddTorrent";
 import { Explore } from "./pages/Explore";
+import { Wishlist } from "./pages/Wishlist";
 import { Profile } from "./pages/Profile";
 import { Settings } from "./pages/Settings";
 import { AuditPage } from "./pages/AuditPage";
@@ -159,6 +160,9 @@ export function App() {
   else if (route === "/add") page = can("torrents:create") ? <AddTorrent onLogout={logout} /> : dashboard;
   else if (route === "/publish") page = can("torrents:publish") ? <Publish can={can} onLogout={logout} /> : dashboard;
   else if (route === "/explore") page = can("torrents:read") ? <Explore can={can} onLogout={logout} /> : dashboard;
+  // The Wishlist tab lives in the query (#/wishlist?tab=…): the path matches with or without it.
+  else if (route === "/wishlist" || route.startsWith("/wishlist?"))
+    page = can("wishlist:read") ? <Wishlist can={can} onLogout={logout} /> : dashboard;
   else if (route === "/alerts") page = can("alerts:read") ? <AlertsEvents can={can} onLogout={logout} /> : dashboard;
   else if (route === "/feed") page = can("activities:read") ? <Feed onLogout={logout} /> : dashboard;
   else if (route === "/health")

@@ -58,7 +58,7 @@ Toda interação com os Seed Nodes deverá ocorrer exclusivamente através do Ag
 
 # 5. Arquitetura da V1
 
-A versão 1.0 do SeedGrid define cinco Workers oficiais.
+A versão 1.0 do SeedGrid define cinco Workers oficiais; a ADR-049 acrescentou o sexto (Wishlist Worker).
 
 Esses Workers representam a arquitetura oficial da plataforma.
 
@@ -68,9 +68,10 @@ São eles:
 * Monitoring Worker;
 * Alert Worker;
 * Scheduler Worker;
-* Maintenance Worker.
+* Maintenance Worker;
+* Wishlist Worker (ADR-049, §10.1).
 
-Novos Workers não fazem parte da arquitetura da V1.
+Novos Workers além destes não fazem parte da arquitetura da V1.
 
 ---
 
@@ -146,6 +147,40 @@ Exemplos:
 * rotinas administrativas agendadas.
 
 Todas as tarefas deverão ser idempotentes sempre que tecnicamente possível.
+
+---
+
+# 10.1 Wishlist Worker (ADR-049, ADR-050)
+
+Responsável pela verificação periódica e sob demanda dos filmes da wishlist do cluster.
+
+Suas responsabilidades incluem:
+
+* a cada `wishlist.news_interval`, ler os releases mais recentes de cada tracker e cruzá-los com a lista inteira (uma consulta por tracker), baixando e avisando a partir dali;
+* na verificação completa, a cada `wishlist.check_interval`, consultar o catálogo dos trackers com API pelo id do TMDB de cada item elegível (`WAITING` ou monitorado);
+* filtrar os resultados para garantir que pertencem à mesma obra e, quando o perfil do tracker informa, às categorias marcadas como filme;
+* avaliar os releases contra os critérios do item e escolher o de menor tamanho que atende;
+* submeter o `.torrent` escolhido pelo caminho normal do cluster (Scheduler, guardas de duplicado/outra versão e admissão);
+* manter a linha de base de releases conhecidos por tracker e anunciar os novos: dos filmes monitorados, e dos que estão à espera, dizendo o motivo quando o filme saiu mas não foi baixado por estar fora dos critérios;
+* verificar um item na hora quando a API pede (inclusão, reativação, ativação do aviso ou mudança de critérios de um item `WAITING`): o pedido entra numa fila limitada (64 ids; fila cheia ou id já enfileirado é descartado) e uma única goroutine, iniciada pelo `Run`, verifica de um em um com prazo de 2 min por item.
+
+De onde lê:
+
+* `wishlist_items`, `wishlist_releases` e `wishlist_baselines`;
+* `trackers` (com URL e token de API) e `tracker_profiles` (categorias marcadas como filme);
+* os tunáveis `wishlist.*` (ADR-023, hot reload);
+* a API de catálogo e de download de `.torrent` dos trackers.
+
+O que escreve:
+
+* `wishlist_items` (passagem para `GRABBED` com o torrent e o release baixados, além do desfecho da última verificação);
+* `wishlist_releases` e `wishlist_baselines`;
+* novos torrents pelo serviço de torrents, sem contornar o Scheduler, as guardas nem a admissão;
+* entradas no Feed (`wishlist_grabbed`, `wishlist_new_release`, `wishlist_new_releases`, `wishlist_refused`, `wishlist_orphaned`), que também vão para os canais de notificação (ADR-028).
+
+O Wishlist Worker nunca troca um filme baixado por outra versão e não mantém estado persistente próprio (registra heartbeat como `wishlist-worker` na API de saúde).
+
+Uma edição feita durante a verificação não se perde: antes de adicionar, o Worker relê o item e avalia o release escolhido contra os critérios novos (se não atende mais, para sem adicionar); se o `updated_at` mudou, o desfecho velho não é gravado; e um pedido imediato que chegou com a trava do item ocupada volta à fila uma vez quando a trava é liberada.
 
 ---
 

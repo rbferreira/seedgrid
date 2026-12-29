@@ -687,3 +687,36 @@ The text of an alert, event, or activity is a **presentation** of `code` + `payl
 - The Control Plane continues to record the `message`, in the cluster's default language, as a **fallback**: it is what is read by those consuming the API without a catalog, and what the Portal shows for a code it does not yet know. No data can exist solely in the `message`.
 - **Notifications** are sent from the Control Plane in the cluster's language (`notify.language`), using the same set of keys.
 - Rule for creating a new alert or event: define the `code`, put **everything** the sentence needs in the `payload`, and add the entry to the catalogs — a contract test rejects code without an entry or a sentence that requests missing data.
+
+---
+
+# **51. Wishlist activities (ADR-049, ADR-050)**
+
+The Wishlist Worker's notices are activities (ADR-022) and reach the configured channels (Telegram, Discord, webhook — ADR-028) through the same `notify.activities` filter, global and per channel. All are **on by default** and can be unchecked one by one in **Settings → Notifications**. The text is built where it is read, from the kind and the `detail` (ADR-041, §50).
+
+| Kind | Severity | When | `detail` |
+|---|---|---|---|
+| `wishlist_grabbed` | `SUCCESS` | A matching release was queued for download | `movie`, `tracker`, `release`, `size_bytes` |
+| `wishlist_new_release` | `INFO` | New release of a watched movie | `movie`, `tracker`, `release`, `size_bytes` |
+| `wishlist_new_releases` | `INFO` | Summary, above 5 new releases of one movie in a pass | `movie`, `count`, `trackers` |
+| `wishlist_refused` | `INFO` | The movie showed up outside the criteria and was not downloaded | `movie`, `trackers`, `release`, `size_bytes`, `reason_code`, the rejection's parameters, `others` |
+| `wishlist_orphaned` | `WARNING` | A torrent was added for an item that stopped waiting at the same instant; the operator decides | `movie`, `tracker`, `release`, `size_bytes` |
+
+`others` is how many more releases were refused in the same pass. `reason_code` is the rejection of the release that came closest to matching; its parameters come alongside it in `detail`. A refusal for seeders alone is never announced.
+
+| `reason_code` | Parameters |
+|---|---|
+| `tracker_not_chosen` | — |
+| `low_quality` | `marker` |
+| `resolution_unknown` | — |
+| `resolution_below` | `resolution`, `min` |
+| `resolution_above` | `resolution`, `max` |
+| `size_unknown` | — |
+| `size_below` | `size_bytes`, `min_bytes` |
+| `size_above` | `size_bytes`, `max_bytes` |
+| `audio_not_dubbed` | — |
+| `audio_not_subtitled` | — |
+| `type_unknown` | — |
+| `type_not_accepted` | `type` |
+
+None of these notices carries a URL with a credential or the `.torrent` link.

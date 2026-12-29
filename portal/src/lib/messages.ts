@@ -1,5 +1,5 @@
 import { shortId, fmtBytes } from "../components/ui";
-import { getLang, isPlural, lookup, render, type Params } from "../i18n";
+import { getLang, isPlural, lookup, render, translate, type Params } from "../i18n";
 import { settingText } from "./setting-text";
 
 // The phrase for Audit alerts, events, activities and actions, built in the reader's language from the code
@@ -29,6 +29,7 @@ export const VARIANT: Record<string, string> = {
   "activity/admission_hold": "reason_code",
   "activity/scheduled": "reason_code",
   "activity/screenshot_host_failed": "reason_code",
+  "activity/wishlist_refused": "reason_code",
   "audit/cluster_mode_changed": "mode",
   "audit/node_mode_changed": "mode",
   "audit/node_override_cleared": "had_before",
@@ -47,11 +48,24 @@ export const DERIVED: Record<string, string[]> = {
   best_free: ["best_free_bytes"],
   setting: ["key"], // the setting label in the reader's language (Audit records it in PT)
   sections: ["description", "image_host"], // what the profile import did with the optional sections
+  where: ["tracker", "trackers"], // " on <trackers>", empty when none is named (wishlist)
+  more: ["others"], // how many other releases were refused too, empty when none
+  size: ["size_bytes"],
+  // The rejection params of a refused release come flattened next to its code (reason_code), and
+  // change with it: that is why they are not in the registered payload.
+  marker: ["reason_code"],
+  resolution: ["reason_code"],
+  min: ["reason_code"],
+  max: ["reason_code"],
+  type: ["reason_code"],
+  seeders: ["reason_code"],
+  min_size: ["reason_code"],
+  max_size: ["reason_code"],
 };
 
 // Parameters that can be empty without the phrase losing meaning: the phrase won't fall back
 // because of them.
-const OPTIONAL = new Set(["sections"]);
+const OPTIONAL = new Set(["sections", "where", "more"]);
 
 // importSections: the part of the profile import phrase with the result of each optional section
 // that the file brought in — empty when it brought none.
@@ -95,6 +109,16 @@ function paramsOf(payload: Record<string, unknown>, extra: Params): Params {
     p.setting = settingText(payload.key, "label", label);
   }
   if ("description" in payload || "image_host" in payload) p.sections = importSections(payload);
+  if ("tracker" in payload || "trackers" in payload) {
+    const trackers = String(p.trackers || p.tracker || "");
+    p.where = trackers ? translate(getLang(), "wishlist.activity.where", { trackers }) : "";
+  }
+  if (typeof payload.others === "number") {
+    p.more = payload.others > 0 ? translate(getLang(), "wishlist.activity.more", { count: payload.others }) : "";
+  }
+  if (typeof payload.size_bytes === "number") p.size = fmtBytes(payload.size_bytes);
+  if (typeof payload.min_bytes === "number") p.min_size = fmtBytes(payload.min_bytes);
+  if (typeof payload.max_bytes === "number") p.max_size = fmtBytes(payload.max_bytes);
   return { ...p, ...extra };
 }
 

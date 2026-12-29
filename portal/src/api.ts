@@ -815,6 +815,98 @@ export const seedFromTracker = (trackerId: string, torrentId: string, allowOther
     body: JSON.stringify({ torrent_id: torrentId, allow_other_version: allowOtherVersion }),
   });
 
+// ── Cluster Wishlist (ADR-049) ────────────────────────────────────────────────────────────
+// The wish list belongs to the Cluster: whoever has wishlist:read sees the same list; adding, editing
+// and removing need wishlist:write. An item is a movie anchored on its TMDB id, with the sheet saved
+// when it was added. The Worker searches and downloads; here there is only CRUD and TMDB discovery
+// (Upcoming / Now playing / Search — without a key, 503 tmdb_disabled).
+export type WishlistStatus = "WAITING" | "GRABBED" | "WATCHING" | "CANCELLED";
+// The zero of each field means no restriction (except allow_low_quality, whose zero refuses bad sources).
+export type WishlistCriteria = {
+  min_resolution?: string; // "", "480p", "720p", "1080p", "2160p"
+  max_resolution?: string;
+  min_size_bytes?: number;
+  max_size_bytes?: number;
+  audio?: "any" | "dubbed" | "subtitled";
+  types?: string[]; // "Remux" | "WEB-DL" | "WEBRip" | "HDTV" | "Encode" | "Full Disc"; empty = all
+  allow_low_quality?: boolean;
+  min_seeders?: number;
+  tracker_ids?: string[]; // empty = all the Cluster's trackers
+};
+export type WishlistItem = {
+  id: string;
+  media_type: string;
+  tmdb_id: number;
+  title: string;
+  original_title?: string;
+  year?: number;
+  poster_url?: string;
+  release_date?: string;
+  status: WishlistStatus;
+  watch_releases: boolean;
+  criteria: WishlistCriteria;
+  torrent_id?: string;
+  grabbed_release_name?: string;
+  grabbed_size_bytes?: number;
+  grabbed_at?: string;
+  last_checked_at?: string;
+  last_result?: "no_release" | "no_match" | "grabbed" | "error";
+  // Why nothing was downloaded, as code + data: the Portal builds the sentence (lib/wishlist);
+  // last_detail is the English fallback for a code this Portal does not know yet.
+  last_reason?: string;
+  last_params?: Record<string, unknown>;
+  last_detail?: string;
+  created_at: string;
+  updated_at: string;
+};
+// WishlistMovie: a TMDB discovery result. `wishlist` is a snapshot of the item when the query ran —
+// the page crosses it with the loaded list so the badge follows changes right away.
+export type WishlistMovie = {
+  tmdb_id: number;
+  title: string;
+  original_title: string;
+  year: number;
+  release_date: string;
+  overview: string;
+  poster_url: string;
+  wishlist: null | { id: string; status: WishlistStatus; watch_releases: boolean };
+};
+export type WishlistPage = { movies: WishlistMovie[]; page: number; total_pages: number };
+
+export const getWishlist = (opts?: { status?: string; watching?: boolean }) => {
+  const p = new URLSearchParams();
+  if (opts?.status) p.set("status", opts.status);
+  if (opts?.watching) p.set("watching", "true");
+  const qs = p.toString();
+  return req<{ data: WishlistItem[] }>(`/api/v1/wishlist${qs ? `?${qs}` : ""}`).then((r) => r.data);
+};
+// Without `criteria` the server applies the Cluster default (wishlist.default_criteria).
+// `watch_only` adds a movie the Cluster already has, only to watch it (status WATCHING).
+// 409 wishlist_duplicate when the movie is already listed; POST on a cancelled one reactivates it (200).
+export const addWishlistItem = (input: {
+  tmdb_id: number;
+  criteria?: WishlistCriteria;
+  watch_releases?: boolean;
+  watch_only?: boolean;
+}) => req<WishlistItem>("/api/v1/wishlist", { method: "POST", body: JSON.stringify(input) });
+// Patch: an absent field is left alone. Status, watching and criteria are editable — the movie sheet is
+// the snapshot taken when it was added and is not.
+export const updateWishlistItem = (
+  id: string,
+  patch: { criteria?: WishlistCriteria; watch_releases?: boolean; status?: WishlistStatus },
+) => req<WishlistItem>(`/api/v1/wishlist/${id}`, { method: "PUT", body: JSON.stringify(patch) });
+export const deleteWishlistItem = (id: string) =>
+  req<unknown>(`/api/v1/wishlist/${id}`, { method: "DELETE" });
+export const getWishlistUpcoming = (page = 1) =>
+  req<WishlistPage>(`/api/v1/wishlist/upcoming?page=${page}`);
+export const getWishlistNowPlaying = (page = 1) =>
+  req<WishlistPage>(`/api/v1/wishlist/now-playing?page=${page}`);
+export const searchWishlistMovies = (q: string, year?: number, page = 1) => {
+  const p = new URLSearchParams({ q, page: String(page) });
+  if (year) p.set("year", String(year));
+  return req<WishlistPage>(`/api/v1/wishlist/search?${p.toString()}`);
+};
+
 // publishContent sends local files to the Cluster (ADR-019): the chosen Node
 // creates the .torrent and seeds it right away. Uses XHR to report upload progress.
 // trackerId: "public" (DHT, no tracker) or the ID of a registered tracker;

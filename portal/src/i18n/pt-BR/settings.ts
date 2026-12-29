@@ -16,6 +16,7 @@ export const settings = {
       integrations: "Chaves de serviços de terceiro. Ficam aqui, nunca no código — são suas.",
       workers: "Ritmo dos laços internos do Control Plane.",
       publish: "Publicação de conteúdo em trackers.",
+      wishlist: "Filmes que o Cluster procura e baixa sozinho. Os critérios padrão têm editor próprio na página Wishlist.",
     },
     subsections: {
       notify: {
@@ -103,6 +104,36 @@ export const settings = {
     },
   },
   specs: {
+    wishlist: {
+      default_criteria: {
+        label: "Critérios padrão da wishlist",
+        description: "JSON com os critérios que um item novo recebe quando não informa os seus (mesmos campos do item: min_resolution, max_resolution, min_size_bytes, max_size_bytes, audio, types, allow_low_quality, min_seeders, tracker_ids). Mudar o padrão não altera itens já criados.",
+      },
+      tmdb_region: {
+        label: "Região dos lançamentos",
+        description: "Código de país (ISO 3166-1, duas letras) usado nas listas \"Em breve\" e \"Em cartaz\" da wishlist. Vazio = sem filtro de região.",
+      },
+      check_interval: {
+        label: "Intervalo da verificação completa",
+        description: "De quanto em quanto tempo o Wishlist Worker procura cada filme da lista no catálogo inteiro dos trackers. É a rede de segurança das novidades: pega release antigo e critério editado. O intervalo do monitoramento de saúde do Worker é fixado na inicialização e só muda ao reiniciar o controlador.",
+      },
+      news_interval: {
+        label: "Intervalo das novidades",
+        description: "De quanto em quanto tempo ler os últimos releases publicados em cada tracker e cruzar com a lista. É uma consulta por tracker, não importa quantos filmes. O UNIT3D guarda a resposta por uns 5 minutos: abaixo disso a mesma lista volta repetida.",
+      },
+      max_items_per_cycle: {
+        label: "Filmes verificados por ciclo",
+        description: "Teto de itens verificados em cada ciclo, os mais antigos sem verificar primeiro. Os que ficarem de fora entram no ciclo seguinte.",
+      },
+      request_pause: {
+        label: "Pausa entre consultas ao tracker",
+        description: "Espera entre as consultas ao catálogo de um tracker, para não esbarrar no limite de taxa do site. 0 = sem pausa.",
+      },
+      max_pages: {
+        label: "Páginas do catálogo por filme e tracker",
+        description: "Teto de páginas do catálogo lidas por filme em cada tracker. Um filme com muitos releases pode ter o catálogo cortado aqui; o resto fica para a verificação seguinte.",
+      },
+    },
     admission: {
       interval: {
         label: "Intervalo de avaliação",
@@ -257,8 +288,8 @@ export const settings = {
         description: "Fatos do dia a dia do cluster. Marque o que quer receber; sem nada marcado, não avisa nenhum.",
       },
       activities: {
-        label: "Decisões de orquestração a avisar",
-        description: "O que o SeedGrid faz sozinho para equilibrar os downloads. ⚠️ Costuma acontecer muitas vezes por hora — deixe desmarcado a menos que queira acompanhar de perto.",
+        label: "Decisões de orquestração e wishlist a avisar",
+        description: "O que o SeedGrid faz sozinho para equilibrar os downloads e acompanhar a wishlist. Os avisos da wishlist vêm ligados por padrão; as decisões de admissão/agendamento acontecem muitas vezes por hora e vêm desmarcadas.",
       },
       language: {
         label: "Idioma das notificações",
@@ -410,8 +441,8 @@ export const settings = {
       description: "Só vale com os filtros próprios ligados. Sem nada marcado, não manda evento neste canal.",
     },
     activities: {
-      label: "{channel} — decisões de orquestração",
-      description: "Só vale com os filtros próprios ligados. Sem nada marcado, não manda nenhuma neste canal.",
+      label: "{channel} — decisões de orquestração e wishlist a avisar",
+      description: "Só vale com os filtros próprios ligados. Os avisos da wishlist vêm ligados por padrão, como no filtro geral; as decisões de admissão/agendamento acontecem muitas vezes por hora e vêm desmarcadas. Sem nada marcado, não manda nenhuma neste canal.",
     },
     rate_limit_per_min: {
       label: "{channel} — teto de mensagens por minuto",
@@ -437,6 +468,11 @@ export const settings = {
       STORAGE_RECOVERY: "Disco de um Node reconectado",
     },
     activity: {
+      wishlist_grabbed: "Wishlist: filme encontrado e adicionado à fila",
+      wishlist_new_release: "Wishlist: novo release de filme monitorado",
+      wishlist_new_releases: "Wishlist: resumo de vários releases novos",
+      wishlist_refused: "Wishlist: filme saiu, mas fora dos critérios",
+      wishlist_orphaned: "Wishlist: torrent adicionado para item cancelado",
       admission_hold: "Download pausado para liberar uma vaga",
       admission_resume: "Download retomado quando abriu vaga",
       scheduled: "Torrent atribuído a um Node",
@@ -447,6 +483,7 @@ export const settings = {
     },
   },
   categoryNames: {
+    wishlist: "Wishlist",
     admission: "Admissão",
     agent: "Agent / Engine",
     alerting: "Alertas",

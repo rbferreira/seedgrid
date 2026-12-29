@@ -632,6 +632,27 @@ func (s *Service) add(ctx context.Context, magnet, name string, fileData []byte,
 	return t, nil
 }
 
+// IDByHash returns the id of a live torrent with that infohash ("" and nil when there is
+// none). Used by the wishlist adapter on a DuplicateError, to point the item to the torrent
+// the Cluster already had.
+func (s *Service) IDByHash(ctx context.Context, hash string) (string, error) {
+	hash = strings.ToLower(strings.TrimSpace(hash))
+	if hash == "" {
+		return "", nil
+	}
+	var id string
+	err := s.pool.QueryRow(ctx,
+		`SELECT id::text FROM torrents WHERE hash = $1 AND deleted_at IS NULL ORDER BY created_at LIMIT 1`,
+		hash).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
 // existingNodesForHash returns the hostnames of the Nodes that already have the torrent (not
 // removed) with that hash + the NAME of one of them — basis for the duplicate warning (#11).
 func (s *Service) existingNodesForHash(ctx context.Context, hash string) (nodes []string, name string, err error) {

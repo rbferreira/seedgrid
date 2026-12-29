@@ -24,6 +24,7 @@ import { users } from "./users";
 import { settings } from "./settings";
 import { trackers } from "./trackers";
 import { publish } from "./publish";
+import { wishlist } from "./wishlist";
 
 export const en: Catalog = {
   common,
@@ -51,4 +52,5 @@ export const en: Catalog = {
   settings,
   trackers,
   publish,
+  wishlist,
 };

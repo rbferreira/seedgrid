@@ -17,6 +17,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -225,6 +226,8 @@ type BrowseResult struct {
 	Items      []BrowseItem      `json:"items"`
 	NextCursor string            `json:"next_cursor"`
 	Links      map[string]string `json:"-"`
+	// FilterIgnored: BrowseByTMDB got an item of another work, so the site ignored the filter.
+	FilterIgnored bool `json:"-"`
 }
 
 // Browse lists the tracker's catalog (UNIT3D's JSON:API). UNIT3D DOES NOT expose info_hash
@@ -239,22 +242,40 @@ type BrowseResult struct {
 // driver of a real site was BROKEN (always returns the 1st page + the same
 // next_cursor → "Load more" didn't advance, bug #9).
 func Browse(ctx context.Context, apiURL, apiToken, cursor, search string) (BrowseResult, error) {
+	var extra url.Values
+	if s := strings.TrimSpace(search); s != "" {
+		extra = url.Values{"name": {s}} // server-side filter by name (#13)
+	}
+	return browse(ctx, apiURL, apiToken, cursor, extra)
+}
+
+// browse is the common body of the catalog listings: it builds the /api/torrents/filter
+// query, adds the filters in `extra` and converts the page received.
+func browse(ctx context.Context, apiURL, apiToken, cursor string, extra url.Values) (BrowseResult, error) {
 	if strings.TrimSpace(apiURL) == "" || strings.TrimSpace(apiToken) == "" {
 		return BrowseResult{}, fmt.Errorf("tracker without api_url/api_token configured")
 	}
 	q := url.Values{}
 	q.Set("api_token", apiToken)
 	q.Set("perPage", "50")
-	path := "/api/torrents/filter"
-	if s := strings.TrimSpace(search); s != "" {
-		q.Set("name", s) // server-side filter by name (#13)
+	for k, vs := range extra {
+		for _, v := range vs {
+			q.Add(k, v)
+		}
 	}
 	page := strings.TrimSpace(cursor)
 	if page == "" {
 		page = "1"
 	}
 	q.Set("page", page)
-	endpoint := strings.TrimRight(apiURL, "/") + path + "?" + q.Encode()
+	// The requested page is the FLOOR of the pagination: some sites return meta.current_page
+	// always 1 (or lower than requested), and current_page+1 would send the sweep back to a
+	// page already read — it would stay stuck until the cap.
+	requested, perr := strconv.ParseInt(page, 10, 64)
+	if perr != nil || requested < 1 {
+		requested = 1
+	}
+	endpoint := strings.TrimRight(apiURL, "/") + "/api/torrents/filter?" + q.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return BrowseResult{}, stripURL(err)
@@ -324,11 +345,11 @@ func Browse(ctx context.Context, apiURL, apiToken, cursor, search string) (Brows
 	// Next page only when the tracker points to links.next AND items came (the UNIT3D
 	// Meilisearch driver leaves meta.last_page/links.last null — we can't count).
 	if hasValue(parsed.Links.Next) && len(parsed.Data) > 0 {
-		page := anyToInt64(parsed.Meta.CurrentPage)
-		if page < 1 {
-			page = 1
+		current := anyToInt64(parsed.Meta.CurrentPage)
+		if current < requested {
+			current = requested
 		}
-		out.NextCursor = strconv.FormatInt(page+1, 10)
+		out.NextCursor = strconv.FormatInt(current+1, 10)
 	}
 	for _, d := range parsed.Data {
 		a := d.Attributes
@@ -350,6 +371,39 @@ func Browse(ctx context.Context, apiURL, apiToken, cursor, search string) (Brows
 		}
 	}
 	return out, nil
+}
+
+// BrowseByTMDB lists the releases of ONE work in the catalog, by TMDB id (ADR-049). It uses
+// the `tmdbId` filter of /api/torrents/filter. Since not every site honors the filter (a fork
+// may ignore the parameter and return the whole catalog), the result is filtered again here:
+// only items with the requested tmdb_id come out. Pagination is Browse's, with one guard: a
+// page bringing an item of ANOTHER work proves the site ignored the filter, and paging on
+// would sweep the whole catalog and blow the rate limit. In that case pagination stops there
+// (empty NextCursor).
+func BrowseByTMDB(ctx context.Context, apiURL, apiToken string, tmdbID int, cursor string) (BrowseResult, error) {
+	if tmdbID <= 0 {
+		return BrowseResult{}, fmt.Errorf("invalid TMDB id")
+	}
+	res, err := browse(ctx, apiURL, apiToken, cursor, url.Values{"tmdbId": {itoa(tmdbID)}})
+	if err != nil {
+		return BrowseResult{}, err
+	}
+	items := make([]BrowseItem, 0, len(res.Items))
+	links := make(map[string]string, len(res.Items))
+	for _, it := range res.Items {
+		if it.TMDB != tmdbID {
+			res.NextCursor = "" // filter ignored by the site: do not sweep the catalog
+			res.FilterIgnored = true
+			continue
+		}
+		items = append(items, it)
+		if link, ok := res.Links[it.ID]; ok {
+			links[it.ID] = link
+		}
+	}
+	res.Items = items
+	res.Links = links
+	return res, nil
 }
 
 // FetchTorrent downloads the .torrent bytes of a catalog torrent (by id). It resolves the
@@ -376,6 +430,12 @@ func FetchTorrent(ctx context.Context, apiURL, apiToken, torrentID string) ([]by
 	_ = resp.Body.Close()
 	if err != nil {
 		return nil, networkFailure("query torrent on tracker", err)
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		if ra := strings.TrimSpace(resp.Header.Get("Retry-After")); ra != "" {
+			return nil, fmt.Errorf("%w; Retry-After: %s", ErrRateLimited, ra)
+		}
+		return nil, ErrRateLimited
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("tracker rejected the torrent query (status %d)", resp.StatusCode)
@@ -475,8 +535,10 @@ func networkFailure(op string, err error) error {
 // message told us to investigate the file when there was never a file, and it cost hours of
 // investigation in the wrong direction (bencode, endpoint, rate limit, freeleech).
 type DeniedError struct {
-	// FinalPath is just the path of the final URL, never the entire URL: the
-	// download_link query carries the user's passkey and must not end up in logs.
+	// FinalPath is just the path of the final URL, never the entire URL, and it comes with the
+	// passkey already redacted (redactPasskey): in UNIT3D it goes in the path ITSELF
+	// (/torrents/download/<id>.<passkey>), not in the query, and would end up in logs and in
+	// the Portal.
 	FinalPath string
 	Status    int
 }
@@ -511,7 +573,7 @@ func fetchTorrentBytes(ctx context.Context, cli *http.Client, link string) ([]by
 	// what separates "access denied" from "corrupted file".
 	if p, ok := pathOf(link); ok && resp.Request != nil && resp.Request.URL != nil &&
 		resp.Request.URL.Path != p {
-		return nil, &DeniedError{FinalPath: resp.Request.URL.Path, Status: resp.StatusCode}
+		return nil, &DeniedError{FinalPath: redactPasskey(resp.Request.URL.Path), Status: resp.StatusCode}
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
 	if err != nil {
@@ -540,7 +602,9 @@ func describesBody(b []byte) string {
 	if len(start) > 40 {
 		start = start[:40]
 	}
-	clean := strings.Join(strings.Fields(string(start)), " ")
+	// The tracker's error page usually echoes the requested link, and the link carries the
+	// passkey in the path: the cut applies to the body excerpt as much as to FinalPath.
+	clean := redactPasskey(strings.Join(strings.Fields(string(start)), " "))
 	return fmt.Sprintf("%d bytes, starts with %q", len(b), clean)
 }
 
@@ -555,6 +619,23 @@ func stripURL(err error) error {
 		return ue.Err
 	}
 	return err
+}
+
+// rePasskeyUNIT3D/rePasskeyShort match the download path segment that carries the passkey:
+// UNIT3D uses /torrents/download/<id>.<passkey>; the short form of other sites is
+// /download/<id>.<passkey>, with a floor of 16 characters so a short suffix that is no secret
+// (e.g.: "/download/42.key") is not redacted.
+var (
+	rePasskeyUNIT3D = regexp.MustCompile(`(/torrents/download/\d+\.)[A-Za-z0-9]+`)
+	rePasskeyShort  = regexp.MustCompile(`(/download/\d+\.)[A-Za-z0-9]{16,}`)
+)
+
+// redactPasskey swaps the passkey of the download path for "…", with or without a host in
+// front. The cut is at the SOURCE (DeniedError, describesBody): whoever receives the message —
+// log, Portal, the wishlist's last_detail — has no way of knowing that segment is a secret.
+func redactPasskey(s string) string {
+	s = rePasskeyUNIT3D.ReplaceAllString(s, "$1…")
+	return rePasskeyShort.ReplaceAllString(s, "$1…")
 }
 
 // looksBencode: a .torrent starts with 'd' (bencode dictionary).

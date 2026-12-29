@@ -105,6 +105,27 @@ export const alerts: Catalog["alerts"] = {
       TORRENT_RESUMED: "Torrent resumed: {torrent}",
     },
     activity: {
+      wishlist_grabbed: "Wishlist: «{movie}» found{where} — added to the download queue",
+      wishlist_new_release: "New release of «{movie}»{where}: {release}",
+      wishlist_new_releases: {
+        one: "{count} new release of «{movie}»{where}",
+        other: "{count} new releases of «{movie}»{where}",
+      },
+      wishlist_orphaned: "Wishlist: torrent added for «{movie}», but the item stopped waiting for a download at the same moment",
+      wishlist_refused: {
+        tracker_not_chosen: "Wishlist: «{movie}» is out{where}, but was not downloaded: tracker outside the chosen ones{more}",
+        low_quality: "Wishlist: «{movie}» is out{where}, but was not downloaded: low-quality source ({marker}){more}",
+        resolution_unknown: "Wishlist: «{movie}» is out{where}, but was not downloaded: resolution not identified{more}",
+        resolution_below: "Wishlist: «{movie}» is out{where}, but was not downloaded: resolution {resolution} below the minimum {min}{more}",
+        resolution_above: "Wishlist: «{movie}» is out{where}, but was not downloaded: resolution {resolution} above the maximum {max}{more}",
+        size_unknown: "Wishlist: «{movie}» is out{where}, but was not downloaded: unknown size{more}",
+        size_below: "Wishlist: «{movie}» is out{where}, but was not downloaded: size {size} below the minimum {min_size}{more}",
+        size_above: "Wishlist: «{movie}» is out{where}, but was not downloaded: size {size} above the maximum {max_size}{more}",
+        audio_not_dubbed: "Wishlist: «{movie}» is out{where}, but was not downloaded: no Brazilian Portuguese dubbing identified in the name{more}",
+        audio_not_subtitled: "Wishlist: «{movie}» is out{where}, but was not downloaded: no Brazilian Portuguese subtitles identified in the name{more}",
+        type_unknown: "Wishlist: «{movie}» is out{where}, but was not downloaded: type not identified{more}",
+        type_not_accepted: "Wishlist: «{movie}» is out{where}, but was not downloaded: type {type} is not among the accepted ones{more}",
+      },
       admission_hold: {
         cap: "Download on hold — admission cap reached",
         slow: "Download on hold — slow, gave up its slot",
@@ -131,6 +152,11 @@ export const alerts: Catalog["alerts"] = {
       seeding: "Finished downloading and started seeding",
     },
     audit: {
+      wishlist_added: "Added the movie «{movie}» to the wishlist",
+      wishlist_watched: "Started watching the releases of «{movie}»",
+      wishlist_reactivated: "Reactivated the wishlist item «{movie}»",
+      wishlist_updated: "Changed the wishlist item «{movie}»",
+      wishlist_removed: "Removed the movie «{movie}» from the wishlist",
       agent_update_requested: "Requested an Agent update on Node «{node}» ({from} → {to})",
       cluster_mode_changed: {
         full_auto: "Set the cluster to Full auto mode (admission)",

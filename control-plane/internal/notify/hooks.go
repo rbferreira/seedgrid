@@ -121,6 +121,12 @@ const (
 	activityKindScheduled     = "scheduled"
 	activityKindNodeBlocked   = "node_blocked"
 
+	activityKindWishlistGrabbed     = "wishlist_grabbed"
+	activityKindWishlistNewRelease  = "wishlist_new_release"
+	activityKindWishlistNewReleases = "wishlist_new_releases"
+	activityKindWishlistRefused     = "wishlist_refused"
+	activityKindWishlistOrphaned    = "wishlist_orphaned"
+
 	// eventCode* mirror the codes emitted by torrent.go/migration.go/node.go/api.go.
 	eventCodeTorrentCreated    = "TORRENT_CREATED"
 	eventCodeTorrentRemoved    = "TORRENT_REMOVED"
@@ -175,7 +181,8 @@ func ipv6Prefix(addr string) string {
 }
 
 // applyActivityTemplate enriches the Activity with structured Fields. "seeding" gets the
-// full template (Name/Size/Added on/Completed on, success/green); the other
+// full template (Name/Size/Added on/Completed on, success/green); the wishlist kinds have
+// their own template, without the "File" field; the other
 // kinds get at least "File" + whatever the detail carries (Reason/Score/Candidates).
 func applyActivityTemplate(m *Message, kind, torrentName string, detail map[string]any) {
 	if kind == activityKindSeeding {
@@ -192,6 +199,9 @@ func applyActivityTemplate(m *Message, kind, torrentName string, detail map[stri
 		}
 		fields = append(fields, Field{Label: tr(m.Lang, "label.completed_at"), Value: m.At.Format(tr(m.Lang, "layout.date"))})
 		m.Fields = fields
+		return
+	}
+	if applyWishlistTemplate(m, kind, torrentName, detail) {
 		return
 	}
 
@@ -227,15 +237,90 @@ func applyActivityTemplate(m *Message, kind, torrentName string, detail map[stri
 	m.Fields = fields
 }
 
+// applyWishlistTemplate covers the wishlist activities (ADR-049, ADR-050): the movie and the
+// release instead of the "File" field of the torrent activities. false for any other kind.
+func applyWishlistTemplate(m *Message, kind, torrentName string, detail map[string]any) bool {
+	field := func(label, value string) {
+		if value != "" {
+			m.Fields = append(m.Fields, Field{Label: tr(m.Lang, label), Value: value})
+		}
+	}
+	count := func(label, key string) {
+		if n, ok := int64From(detail[key]); ok && n > 0 {
+			field(label, fmt.Sprint(n))
+		}
+	}
+	release := func() {
+		name := stringFrom(detail["release"])
+		if name == "" {
+			name = torrentName
+		}
+		field("label.release", name)
+		if size, ok := int64From(detail["size_bytes"]); ok && size > 0 {
+			field("label.size", humanBytes(size))
+		}
+	}
+	movie := stringFrom(detail["movie"])
+	m.Message = ""
+	switch kind {
+	case activityKindWishlistGrabbed:
+		m.Severity = "SUCCESS"
+		m.Message = tr(m.Lang, "wishlist.grabbed")
+		field("label.movie", movie)
+		release()
+		field("label.tracker", stringFrom(detail["tracker"]))
+	case activityKindWishlistNewRelease:
+		field("label.movie", movie)
+		release()
+		field("label.tracker", stringFrom(detail["tracker"]))
+	case activityKindWishlistNewReleases:
+		field("label.movie", movie)
+		count("label.new_releases", "count")
+		field("label.trackers", strings.Join(stringsFrom(detail["trackers"]), ", "))
+	case activityKindWishlistRefused:
+		m.Message = tr(m.Lang, "wishlist.refused")
+		field("label.movie", movie)
+		field("label.reason", reasonText(m.Lang, detail))
+		release()
+		field("label.trackers", strings.Join(stringsFrom(detail["trackers"]), ", "))
+		count("label.others_refused", "others")
+	case activityKindWishlistOrphaned:
+		m.Severity = "WARNING"
+		m.Message = tr(m.Lang, "wishlist.orphaned")
+		field("label.movie", movie)
+		release()
+		field("label.tracker", stringFrom(detail["tracker"]))
+	default:
+		return false
+	}
+	return true
+}
+
 // reasonText: the reason for an activity in the notification language, by reason_code; records
 // without a code (prior to #33) fall back to the recorded text.
 func reasonText(lang string, detail map[string]any) string {
 	if code := stringFrom(detail["reason_code"]); code != "" {
 		if t := tr(lang, "reason."+code); t != "" {
-			return t
+			return fillParams(t, detail)
 		}
 	}
 	return stringFrom(detail["reason"])
+}
+
+// fillParams puts the detail's params into the {name} placeholders of a reason; the ones
+// ending in _bytes come out as a size.
+func fillParams(t string, detail map[string]any) string {
+	if !strings.Contains(t, "{") {
+		return t
+	}
+	for k, v := range detail {
+		s := fmt.Sprint(v)
+		if n, ok := int64From(v); ok && strings.HasSuffix(k, "_bytes") {
+			s = humanBytes(n)
+		}
+		t = strings.ReplaceAll(t, "{"+k+"}", s)
+	}
+	return t
 }
 
 // applyEventTemplate covers every notifiable Event with a short Title + Fields — not just the
@@ -462,8 +547,15 @@ func stringsFrom(v any) []string {
 }
 
 func int64From(v any) (int64, bool) {
-	n, ok := v.(int64)
-	return n, ok
+	switch n := v.(type) {
+	case int64:
+		return n, true
+	case int:
+		return int64(n), true
+	case float64:
+		return int64(n), true
+	}
+	return 0, false
 }
 
 // btEndpoint builds "[address]:port" from the payload of a reachability alert.

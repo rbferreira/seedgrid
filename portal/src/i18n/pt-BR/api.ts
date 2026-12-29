@@ -77,6 +77,12 @@ export const api = {
     unsupported_family: "A descoberta só existe para trackers UNIT3D",
     user_not_found: "Usuário não encontrado",
     weak_password: "A senha nova é curta demais (mínimo de 6 caracteres)",
+    movie_not_found: "Filme não encontrado no TMDB",
+    tmdb_disabled: "O TMDB não está configurado no Control Plane",
+    tmdb_failed: "Falha ao consultar o TMDB",
+    wishlist_duplicate: "Este filme já está na wishlist",
+    wishlist_invalid_criteria: "Critérios inválidos: {detail}",
+    wishlist_item_not_found: "Item da wishlist não encontrado",
     wrong_password: "A senha atual está incorreta",
   },
 } as const;

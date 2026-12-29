@@ -56,6 +56,24 @@ type Details struct {
 	IsTV         bool     `json:"is_tv"`
 }
 
+// Movie is a movie in a TMDB listing (ADR-049).
+type Movie struct {
+	TMDBID        int    `json:"tmdb_id"`
+	Title         string `json:"title"` // in the requested language; falls back to the original
+	OriginalTitle string `json:"original_title"`
+	Year          int    `json:"year"`         // 0 without a date
+	ReleaseDate   string `json:"release_date"` // "YYYY-MM-DD" or ""
+	Overview      string `json:"overview"`
+	PosterURL     string `json:"poster_url"` // "" without a poster
+}
+
+// MoviePage is one page of a listing.
+type MoviePage struct {
+	Movies     []Movie `json:"movies"`
+	Page       int     `json:"page"`
+	TotalPages int     `json:"total_pages"`
+}
+
 // Client talks to the TMDB API using the v3 key (api_key in the query).
 //
 // The key comes from a provider read ON EVERY use (ADR-029): the key lives in the
@@ -260,6 +278,129 @@ func (c *Client) Details(ctx context.Context, id int, isTV bool, lang string) (D
 		if err := c.getJSON(ctx, fmt.Sprintf("/3/%s/%d", kind, id), eq, &en); err == nil {
 			out.Overview = en.Overview
 		}
+	}
+	return out, nil
+}
+
+// Upcoming lists the announced releases (GET /3/movie/upcoming), for the "Coming soon" tab of
+// the wishlist (ADR-049). lang is a content language ("en", "pt-BR").
+func (c *Client) Upcoming(ctx context.Context, lang, region string, page int) (MoviePage, error) {
+	if !c.Enabled() {
+		return MoviePage{}, ErrDisabled
+	}
+	return c.moviePage(ctx, "/3/movie/upcoming", c.listQuery(lang, region, page))
+}
+
+// NowPlaying lists the movies in theaters (GET /3/movie/now_playing), for the "In theaters"
+// tab of the wishlist (ADR-049).
+func (c *Client) NowPlaying(ctx context.Context, lang, region string, page int) (MoviePage, error) {
+	if !c.Enabled() {
+		return MoviePage{}, ErrDisabled
+	}
+	return c.moviePage(ctx, "/3/movie/now_playing", c.listQuery(lang, region, page))
+}
+
+// SearchMovies searches movies by title (GET /3/search/movie), for the "Search" tab of the
+// wishlist (ADR-049). An empty query returns an empty page without going to the network.
+func (c *Client) SearchMovies(ctx context.Context, lang, query string, year, page int) (MoviePage, error) {
+	if !c.Enabled() {
+		return MoviePage{}, ErrDisabled
+	}
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return MoviePage{Movies: []Movie{}, Page: 1}, nil // an empty list in the JSON, not null
+	}
+	q := c.listQuery(lang, "", page)
+	q.Set("query", query)
+	q.Set("include_adult", "false")
+	if year > 0 {
+		q.Set("year", strconv.Itoa(year))
+	}
+	return c.moviePage(ctx, "/3/search/movie", q)
+}
+
+// Movie reads a movie by TMDB id (GET /3/movie/{id}), to store the item's record when it is
+// added to the wishlist (ADR-049). Invalid id or 404 → ErrNotFound.
+func (c *Client) Movie(ctx context.Context, lang string, id int) (Movie, error) {
+	if !c.Enabled() {
+		return Movie{}, ErrDisabled
+	}
+	if id <= 0 {
+		return Movie{}, ErrNotFound
+	}
+	q := url.Values{}
+	q.Set("api_key", c.key())
+	q.Set("language", apiLanguage(lang))
+	var m movieJSON
+	if err := c.getJSON(ctx, fmt.Sprintf("/3/movie/%d", id), q, &m); err != nil {
+		return Movie{}, err
+	}
+	return m.toMovie(), nil
+}
+
+// listQuery builds the common query of the movie listings: key, language, page (minimum 1)
+// and region in upper case when given — TMDB expects "US", not "us".
+func (c *Client) listQuery(lang, region string, page int) url.Values {
+	q := url.Values{}
+	q.Set("api_key", c.key())
+	q.Set("language", apiLanguage(lang))
+	if page < 1 {
+		page = 1
+	}
+	q.Set("page", strconv.Itoa(page))
+	if r := strings.TrimSpace(region); r != "" {
+		q.Set("region", strings.ToUpper(r))
+	}
+	return q
+}
+
+// movieJSON holds the movie fields TMDB returns in the listings and in the lookup by id.
+type movieJSON struct {
+	ID            int    `json:"id"`
+	Title         string `json:"title"`
+	OriginalTitle string `json:"original_title"`
+	Overview      string `json:"overview"`
+	PosterPath    string `json:"poster_path"`
+	ReleaseDate   string `json:"release_date"`
+}
+
+// toMovie converts the raw response into the wishlist's Movie: poster with the image base,
+// year taken from the date and a title that falls back to the original without a translation.
+func (m movieJSON) toMovie() Movie {
+	out := Movie{
+		TMDBID:        m.ID,
+		Title:         m.Title,
+		OriginalTitle: m.OriginalTitle,
+		Year:          yearFromDate(m.ReleaseDate),
+		ReleaseDate:   m.ReleaseDate,
+		Overview:      m.Overview,
+	}
+	if m.PosterPath != "" {
+		out.PosterURL = imageBase + m.PosterPath
+	}
+	if strings.TrimSpace(out.Title) == "" {
+		out.Title = out.OriginalTitle
+	}
+	return out
+}
+
+// moviePage is the GET + conversion shared by the three movie listings (ADR-049).
+func (c *Client) moviePage(ctx context.Context, path string, q url.Values) (MoviePage, error) {
+	var parsed struct {
+		Results    []movieJSON `json:"results"`
+		Page       int         `json:"page"`
+		TotalPages int         `json:"total_pages"`
+	}
+	if err := c.getJSON(ctx, path, q, &parsed); err != nil {
+		return MoviePage{}, err
+	}
+	out := MoviePage{
+		Movies:     make([]Movie, 0, len(parsed.Results)),
+		Page:       parsed.Page,
+		TotalPages: parsed.TotalPages,
+	}
+	for _, r := range parsed.Results {
+		out.Movies = append(out.Movies, r.toMovie())
 	}
 	return out, nil
 }

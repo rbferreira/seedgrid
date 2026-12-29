@@ -32,6 +32,7 @@ Portal
 ├── Cluster
 ├── Nodes
 ├── Torrents
+├── Wishlist  (movies the cluster waits for and downloads — ADR-049)
 ├── Monitoring
 ├── Feed  (live orchestration activity — ADR-022; separate from Events/Alerts)
 ├── Events
@@ -40,7 +41,7 @@ Portal
 ├── Users
 └── Administration
 > **Implemented (Aug/2026) — screen organization.** Navigation currently has
-> **Dashboard**, **Downloaded**, Add Torrent, Publish, Explore, Feed,
+> **Dashboard**, **Downloaded**, Add Torrent, Publish, Explore, Wishlist, Feed,
 > Alerts & Events, **Health & Metrics**, Audit, Users, and Settings.
 > The Torrents module is divided into two screens by state (queue on the Dashboard,
 > collection in Downloaded — see §20) and the *listing* of Nodes lives inside
@@ -166,9 +167,9 @@ The Portal filters navigation and actions based on the roles/permissions of the 
 (`GET /api/v1/auth/me`). System roles:
 
 - **Administrator** — full access; sees everything, including the **Users** page.
-- **Publisher** — publishes content: Add Torrent, Publish, Explore. Picks the cluster's trackers; it does not manage them (ADR-047).
-- **Downloader** — consumes: Explore and download torrents.
-- **Viewer** — read-only: Dashboard, Nodes, Explore, Feed, Alerts, Metrics.
+- **Publisher** — publishes content: Add Torrent, Publish, Explore, Wishlist. Picks the cluster's trackers; it does not manage them (ADR-047).
+- **Downloader** — consumes: Explore, Wishlist and download torrents.
+- **Viewer** — read-only: Dashboard, Nodes, Explore, Wishlist, Feed, Alerts, Metrics.
 
 The **Users** page (admin) lists operators, creates new ones (username, password,
 roles), edits roles/status, resets passwords, and disables accounts. Menu items

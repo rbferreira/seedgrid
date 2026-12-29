@@ -309,6 +309,48 @@ Os blocos são um conjunto **fechado** (um bloco novo é mudança de código, n�
 
 **No export e no import.** O arquivo ganha a chave `image_host` depois de `description` (ou de `taxonomy`, sem `description`), **só quando o tracker tem host próprio** — o Document embute o Profile, então a seção é exportada sem mexer no export, e o export passa pela mesma validação do import (uma seção inválida gravada à mão no banco faz o export falhar com `409 profile_not_exportable` e o motivo). No import a seção é **uma unidade**, sem origem por termo, e a regra é a do `manual`, aplicada a ela inteira: perfil **sem** host próprio → **aplica** (`new`); igual → nada (`same`); **diferente → protegida** (`protected`): fica como está e `plan.warnings` diz que manteve, a menos que o operador peça `?overwrite=image_host` — aí **substitui** (`replaced`). O arquivo que não traz a seção **não toca** a do perfil. O plano ganha `image_host` — `{status: new | same | protected | replaced, config, current?, overwrites_protected?}`, presente só quando o arquivo traz a seção. A taxonomia e as seções saem do mesmo plano, calculado sobre a linha travada, e são gravadas **juntas**. Auditoria: o aplicar acrescenta «; host de imagem: aplicado | substituído a pedido | mantido o do operador | já era igual» **só quando o arquivo trouxe a seção**. A chave do operador para o host (camada 3) **nunca** entra no arquivo: ela fica em `trackers` (#193 / ADR-040) e o export só lê `tracker_profiles`.
 
+**Wishlist do cluster (ADR-049, ADR-050).** A lista de filmes desejados é **do cluster**, como os trackers: quem tem `wishlist:read` vê a mesma lista (Viewer incluído); acrescentar, editar e remover exigem `wishlist:write` (Administrator, Publisher e Downloader). Um item é **um filme ancorado no id do TMDB**, com a ficha (título, título original, ano, pôster, data de lançamento) guardada **no momento da inclusão**; a ficha não se edita. Só filmes nesta versão (`media_type` `movie`). Códigos de erro: `wishlist_item_not_found` (404: inexistente, removido ou id malformado), `wishlist_duplicate` (409), `wishlist_invalid_criteria` (400; a mensagem junta todos os problemas), `movie_not_found` (404), `tmdb_disabled` (503) e `tmdb_failed` (502), além dos gerais (`invalid_body`, `invalid_request`, `unauthorized`, `internal_error`).
+
+- `GET /api/v1/wishlist` — exige `wishlist:read`. Devolve `{"data": [item, …]}`, os itens vivos, mais recentes primeiro. Filtros opcionais: `?status=WAITING|GRABBED|WATCHING|CANCELLED` (estado desconhecido é `400`, não uma lista vazia) e `?watching=true` (só os monitorados). Não é auditado.
+- `GET /api/v1/wishlist/{id}` — exige `wishlist:read`. Devolve o item.
+- `POST /api/v1/wishlist` — exige `wishlist:write`. Corpo `{"tmdb_id": 123, "criteria": {…}, "watch_releases": false, "watch_only": false}`; só `tmdb_id` é obrigatório. O Control Plane consulta o id no TMDB e grava a ficha devolvida; o cliente **não** manda título nem ano (campo desconhecido no corpo é `400`). `criteria` **ausente** = o padrão do cluster (`wishlist.default_criteria`, lido na hora e **gravado** no item); qualquer `criteria` enviado, mesmo `{}`, **substitui** o padrão. O item nasce `WAITING`; com `watch_only: true` nasce `WATCHING` com `watch_releases: true` (avise-me sobre releases novos de um filme que já está no cluster). Se o item vivo daquele `tmdb_id` está `CANCELLED`, a mesma linha é **reativada** (estado, critérios e ficha novos, última verificação zerada) e a resposta é `200` em vez de `201`; qualquer outro estado vivo é `409 wishlist_duplicate`. Auditado: `wishlist_added`, `wishlist_watched` (`watch_only`) ou `wishlist_reactivated`.
+- `PUT /api/v1/wishlist/{id}` — exige `wishlist:write`. Patch: campo **ausente não é tocado**. Corpo `{"criteria": {…}, "watch_releases": true, "status": "WATCHING"}`. Podem ser pedidos `WAITING`, `WATCHING` e `CANCELLED`; `GRABBED` é do Worker, e dele o operador só volta a `WAITING` ("procurar de novo", que limpa o download registrado e a última verificação). Pedir o estado em que o item já está não é erro. `WATCHING` monitora sempre e `CANCELLED` nunca (ligar o aviso num cancelado é `400`). **Desligar o aviso de um item `WATCHING` o cancela**; se vier `status` no mesmo pedido, ele vale, e `status: WATCHING` com `watch_releases: false` é `400`. **Critérios diferentes zeram a última verificação**; iguais não. Auditado com um dos códigos de ação da wishlist, conforme o que mudou.
+- `DELETE /api/v1/wishlist/{id}` — exige `wishlist:write`. Soft delete: o filme pode ser incluído de novo, e o histórico de releases e as linhas de base do item são apagados na mesma transação. Devolve `{"status": "ok"}`. Auditado: `wishlist_removed`.
+
+Transições de estado aceitas no `PUT` (qualquer outra é `400 wishlist_invalid_criteria`):
+
+| De \ Para | `WAITING` | `WATCHING` | `CANCELLED` |
+|---|---|---|---|
+| `WAITING` | mesmo | sim | sim |
+| `WATCHING` | sim | mesmo | sim |
+| `CANCELLED` | sim | sim | mesmo |
+| `GRABBED` | sim (limpa o download registrado) | não | não |
+
+Cada item traz `id`, `media_type`, `tmdb_id`, `title`, `original_title`, `year`, `poster_url`, `release_date`, `status`, `watch_releases`, `criteria`, os campos do download (`torrent_id`, `grabbed_tracker_id`, `grabbed_release_id`, `grabbed_release_name`, `grabbed_size_bytes`, `grabbed_at`), a última verificação (`last_checked_at`, `last_result`, `last_reason`, `last_params`, `last_detail`), `created_by` e os timestamps. Os anuláveis vazios vêm omitidos. `criteria.audio` é `any`, `dubbed` ou `subtitled`, e os dois últimos querem dizer português do Brasil.
+
+`last_result` é `no_release`, `no_match`, `grabbed` ou `error`. `last_reason` diz o porquê, `last_params` leva os dados da frase e `last_detail` é a reserva em inglês (ADR-041). Qualquer motivo pode levar também `unanswered`: os nomes dos trackers que não responderam naquela verificação.
+
+| `last_reason` | `last_result` | `last_params` |
+|---|---|---|
+| `no_release` | `no_release` | — |
+| `no_match` | `no_match` | `total`, `counts` (releases por grupo de recusa) |
+| `other_version` | `no_match` | `versions` (nomes dos torrents, pode vir vazio) |
+| `grabbed` | `grabbed` | `tracker`, `release` |
+| `already_in_cluster` | `grabbed` | `release` |
+| `no_tracker` | `error` | — (nenhum tracker com API configurada) |
+| `trackers_inactive` | `error` | — (os trackers escolhidos não estão no cluster) |
+| `trackers_unreachable` | `error` | `detail` |
+| `no_eligible_node` | `error` | `nodes` (barrados pelo storage, pode vir vazio) |
+| `no_node_with_space` | `error` | — |
+| `download_failed` | `error` | `detail` |
+| `add_failed` | `error` | `detail` |
+
+**Descoberta no TMDB (ADR-049).** As três listagens abaixo exigem `wishlist:read`, são só leitura e dependem da chave do TMDB (`integrations.tmdb_api_key`, ADR-029): sem ela, `503 tmdb_disabled`; consulta que falha é `502 tmdb_failed`. Todas aceitam `?page=N` (mínimo 1) e devolvem `{"movies": […], "page": N, "total_pages": M}`, cada filme com `tmdb_id`, `title`, `original_title`, `year`, `release_date`, `overview` e `poster_url`, **mais `wishlist`**: `null` quando o filme não está na lista, ou `{"id": "…", "status": "…", "watch_releases": bool}`.
+
+- `GET /api/v1/wishlist/upcoming` — lançamentos previstos. A região vem de `wishlist.tmdb_region` (padrão `US`; vazio = sem filtro de região).
+- `GET /api/v1/wishlist/now-playing` — filmes em cartaz, mesma região.
+- `GET /api/v1/wishlist/search?q=…&year=…` — busca por título; `year` é opcional. Sem `q`, página vazia, sem consultar o TMDB.
+
 # **8. API dos Nodes**
 Responsável pela comunicação entre Agent e Control Plane.
 Operações previstas:
@@ -496,8 +538,8 @@ Papéis de sistema:
 | Papel | Acesso |
 |---|---|
 | `Administrator` | Total (wildcard) |
-| `Publisher` | Publica conteúdo: torrents e publicação nos trackers do cluster |
-| `Downloader` | Lê e baixa conteúdo |
+| `Publisher` | Publica conteúdo: torrents e publicação nos trackers do cluster; cuida da wishlist |
+| `Downloader` | Lê e baixa conteúdo; cuida da wishlist |
 | `Viewer` | Somente leitura |
 
 Endpoints de gestão de usuários (exigem `users:read`/`users:write`, admin):

@@ -705,3 +705,36 @@ O texto de um alerta, evento ou atividade é uma **apresentação** de `code` + 
 - O Control Plane continua gravando `message`, no idioma padrão do cluster, como **reserva**: é o que lê quem consome a API sem catálogo, e o que o Portal mostra para um código que ainda não conhece. Nenhum dado pode existir só no `message`.
 - As **notificações** saem do Control Plane no idioma do cluster (`notify.language`), pelo mesmo conjunto de chaves.
 - Regra para quem cria um alerta ou evento novo: defina o `code`, ponha no `payload` **tudo** o que a frase precisa, e acrescente a entrada nos catálogos — um teste de contrato reprova código sem entrada ou frase que peça um dado ausente.
+
+---
+
+# **51. Atividades da wishlist (ADR-049, ADR-050)**
+
+Os avisos do Wishlist Worker são atividades (ADR-022) e chegam aos canais configurados (Telegram, Discord, webhook — ADR-028) pelo mesmo filtro `notify.activities`, global e por canal. Todos vêm **ligados por padrão** e podem ser desmarcados um a um em **Configurações → Notificações**. O texto é montado onde é lido, a partir do tipo e do `detail` (ADR-041, §50).
+
+| Tipo | Severidade | Quando | `detail` |
+|---|---|---|---|
+| `wishlist_grabbed` | `SUCCESS` | Um release que atende entrou na fila de download | `movie`, `tracker`, `release`, `size_bytes` |
+| `wishlist_new_release` | `INFO` | Release novo de filme monitorado | `movie`, `tracker`, `release`, `size_bytes` |
+| `wishlist_new_releases` | `INFO` | Resumo, acima de 5 releases novos de um filme numa passada | `movie`, `count`, `trackers` |
+| `wishlist_refused` | `INFO` | O filme saiu fora dos critérios e não foi baixado | `movie`, `trackers`, `release`, `size_bytes`, `reason_code`, os parâmetros da recusa, `others` |
+| `wishlist_orphaned` | `WARNING` | Um torrent foi adicionado para um item que deixou de aguardar no mesmo instante; o operador decide | `movie`, `tracker`, `release`, `size_bytes` |
+
+`others` é quantos outros releases foram recusados na mesma passada. `reason_code` é a recusa do release que chegou mais perto de atender; os parâmetros dela vêm ao lado no `detail`. Recusa só por seeders nunca é avisada.
+
+| `reason_code` | Parâmetros |
+|---|---|
+| `tracker_not_chosen` | — |
+| `low_quality` | `marker` |
+| `resolution_unknown` | — |
+| `resolution_below` | `resolution`, `min` |
+| `resolution_above` | `resolution`, `max` |
+| `size_unknown` | — |
+| `size_below` | `size_bytes`, `min_bytes` |
+| `size_above` | `size_bytes`, `max_bytes` |
+| `audio_not_dubbed` | — |
+| `audio_not_subtitled` | — |
+| `type_unknown` | — |
+| `type_not_accepted` | `type` |
+
+Nenhum desses avisos leva URL com credencial nem o link do `.torrent`.

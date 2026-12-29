@@ -4,6 +4,7 @@ import {
   browseTracker,
   seedFromTracker,
   otherVersionsOf,
+  addWishlistItem,
   ApiError,
   type Tracker,
   type TrackerBrowseItem,
@@ -206,6 +207,29 @@ export function Explore({ can, onLogout }: { can: (perm: string) => boolean; onL
   const markInCluster = (id: string) =>
     setItems((prev) => prev.map((x) => (x.id === id ? { ...x, in_cluster: true } : x)));
 
+  // watchReleases (ADR-049): the movie is ALREADY in the cluster by another route — the operator
+  // wants to be told about new releases, not to download it again. watch_only creates the item only
+  // to watch; the existing releases become the baseline and raise no notice.
+  async function watchReleases(it: TrackerBrowseItem) {
+    setBusyId(it.id);
+    try {
+      await addWishlistItem({ tmdb_id: it.tmdb_id, watch_only: true });
+      toast(t("wishlist.explore.watching", { title: it.title_pt || it.title_original || it.name }));
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        onLogout();
+        return;
+      }
+      if (err instanceof ApiError && err.status === 409 && err.code === "wishlist_duplicate") {
+        toast(t("wishlist.toast.duplicate"), "info");
+        return;
+      }
+      toast(err instanceof ApiError ? err.message : t("wishlist.error.watch"), "error");
+    } finally {
+      setBusyId("");
+    }
+  }
+
   async function seed(it: TrackerBrowseItem) {
     setBusyId(it.id);
     setError("");
@@ -373,6 +397,8 @@ export function Explore({ can, onLogout }: { can: (perm: string) => boolean; onL
                 busy={busyId === it.id}
                 canSeed={can("trackers:seed")}
                 onSeed={() => seed(it)}
+                canWatch={can("wishlist:write")}
+                onWatch={() => watchReleases(it)}
               />
             ))}
             {filtered.length === 0 && !loading && (
@@ -438,11 +464,15 @@ function CatalogCard({
   busy,
   canSeed,
   onSeed,
+  canWatch,
+  onWatch,
 }: {
   item: TrackerBrowseItem;
   busy: boolean;
   canSeed: boolean;
   onSeed: () => void;
+  canWatch: boolean;
+  onWatch: () => void;
 }) {
   const t = useT();
   const mt = item.media_type ?? "";
@@ -547,7 +577,7 @@ function CatalogCard({
 
           {/* "in the cluster" status vs action button. Reserved on the right so the eye goes
               straight to "can download / already have it". */}
-          <div className="shrink-0">
+          <div className="flex shrink-0 flex-col items-end gap-1.5">
             {item.in_cluster ? (
               <span className="inline-flex rounded-full bg-emerald-500/15 px-3 py-1.5 text-sm font-medium text-emerald-400 ring-1 ring-inset ring-emerald-500/30">
                 ✓ {t("explore.explore.card.inCluster")}
@@ -562,6 +592,18 @@ function CatalogCard({
                   {busy ? <Spinner /> : "⬇"} {t("explore.explore.card.seedButton")}
                 </button>
               )
+            )}
+            {/* ADR-049: a movie the cluster ALREADY has — the extra action is to watch for new
+                releases in the wishlist, not to download it again. Movies with a TMDB id only. */}
+            {canWatch && item.in_cluster && mt === "movie" && item.tmdb_id > 0 && (
+              <button
+                type="button"
+                onClick={onWatch}
+                disabled={busy}
+                className="rounded-full border border-slate-700 px-3 py-1 text-xs text-slate-300 transition hover:bg-slate-800 disabled:opacity-40"
+              >
+                🔔 {t("wishlist.explore.watch")}
+              </button>
             )}
           </div>
         </div>
