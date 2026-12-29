@@ -35,6 +35,9 @@ the configuration; each release says how to upgrade.
   the error message carried that path to the Portal and the log. It is now cut out.
 - **Adding a torrent with no eligible Node (#92)** answered the error and then a second, empty
   body. It now answers only the error.
+- **Eight Portal pages reloaded their data nonstop while open (#95):** Dashboard, Downloaded,
+  Analytics, Feed, Alerts, Audit, Users and Settings. They now load once and then keep their
+  normal refresh.
 
 ## [0.4.1] — 2026-10-26
 
