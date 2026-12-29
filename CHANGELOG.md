@@ -40,6 +40,10 @@ A Wishlist that downloads a movie as soon as it shows up on your trackers.
 
 - **A denied download could show your passkey (#92).** UNIT3D puts it in the download path, and
   the error message carried that path to the Portal and the log. It is now cut out.
+- **The TMDB, Google Books and IGDB credentials could end up in the log (#98).** When the service
+  could not be reached, the Control Plane logged the whole request URL, credential included. If
+  you have shared a controller log with `api_key=`, `key=` or `client_secret=` in it, replace
+  that credential.
 - **Adding a torrent with no eligible Node (#92)** answered the error and then a second, empty
   body. It now answers only the error.
 - **Eight Portal pages reloaded their data nonstop while open (#95):** Dashboard, Downloaded,
