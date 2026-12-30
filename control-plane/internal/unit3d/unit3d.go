@@ -22,6 +22,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/rbferreira/seedgrid/control-plane/internal/httpx"
 )
 
 // Params gathers the fields accepted by POST /api/torrents/upload. Zeroed fields are
@@ -152,14 +154,14 @@ func Upload(ctx context.Context, apiURL, apiToken string, p Params, torrentName 
 	endpoint := strings.TrimRight(apiURL, "/") + "/api/torrents/upload?api_token=" + url.QueryEscape(apiToken)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, &buf)
 	if err != nil {
-		return Result{}, stripURL(err)
+		return Result{}, httpx.StripURL(err)
 	}
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	req.Header.Set("Accept", "application/json")
 
 	resp, err := (&http.Client{Timeout: 60 * time.Second}).Do(req)
 	if err != nil {
-		return Result{}, fmt.Errorf("connect to tracker: %w", stripURL(err))
+		return Result{}, fmt.Errorf("connect to tracker: %w", httpx.StripURL(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
@@ -278,7 +280,7 @@ func browse(ctx context.Context, apiURL, apiToken, cursor string, extra url.Valu
 	endpoint := strings.TrimRight(apiURL, "/") + "/api/torrents/filter?" + q.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return BrowseResult{}, stripURL(err)
+		return BrowseResult{}, httpx.StripURL(err)
 	}
 	req.Header.Set("Accept", "application/json")
 	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
@@ -419,7 +421,7 @@ func FetchTorrent(ctx context.Context, apiURL, apiToken, torrentID string) ([]by
 	u := base + "/api/torrents/" + url.PathEscape(torrentID) + "?api_token=" + url.QueryEscape(apiToken)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return nil, stripURL(err)
+		return nil, httpx.StripURL(err)
 	}
 	req.Header.Set("Accept", "application/json")
 	resp, err := cli.Do(req)
@@ -516,13 +518,13 @@ var ErrTimeout = errors.New("the tracker did not answer in time")
 
 // networkFailure translates the error of a request to the tracker: a timeout becomes ErrTimeout
 // (the "awaiting headers" detail doesn't help the operator); anything else gets the operation
-// prefix, without the URL, which carries a credential (stripURL).
+// prefix, without the URL, which carries a credential (httpx.StripURL).
 func networkFailure(op string, err error) error {
 	var ne net.Error
 	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()) {
 		return ErrTimeout
 	}
-	return fmt.Errorf("%s: %w", op, stripURL(err))
+	return fmt.Errorf("%s: %w", op, httpx.StripURL(err))
 }
 
 // DeniedError says the tracker REFUSED the download instead of delivering the file: the
@@ -552,7 +554,7 @@ func (e *DeniedError) Error() string {
 func fetchTorrentBytes(ctx context.Context, cli *http.Client, link string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
 	if err != nil {
-		return nil, stripURL(err)
+		return nil, httpx.StripURL(err)
 	}
 	resp, err := cli.Do(req)
 	if err != nil {
@@ -606,19 +608,6 @@ func describesBody(b []byte) string {
 	// passkey in the path: the cut applies to the body excerpt as much as to FinalPath.
 	clean := redactPasskey(strings.Join(strings.Fields(string(start)), " "))
 	return fmt.Sprintf("%d bytes, starts with %q", len(b), clean)
-}
-
-// stripURL strips the URL from a *url.Error. The http.Client error (and url.Parse's, when
-// building the request) carries the ENTIRE URL, and here it takes the api_token in the query — and, in
-// download_link, the user's passkey. Without this cut, "network failure" becomes the operator's
-// credential in the message returned to the Portal and written to the log (#220). Any error from
-// a tracker request goes through here: Upload, Browse, FetchTorrent and fetchTorrentBytes.
-func stripURL(err error) error {
-	var ue *url.Error
-	if errors.As(err, &ue) {
-		return ue.Err
-	}
-	return err
 }
 
 // rePasskeyUNIT3D/rePasskeyShort match the download path segment that carries the passkey:

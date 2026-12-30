@@ -24,6 +24,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/rbferreira/seedgrid/control-plane/internal/httpx"
 )
 
 // ErrNotFound: no plausible volume for the search.
@@ -218,7 +220,7 @@ func (c *Client) doWithRetry(ctx context.Context, req *http.Request) (*http.Resp
 		resp, err := c.http.Do(req.Clone(ctx))
 		switch {
 		case err != nil:
-			last = fmt.Errorf("search on Google Books: %w", err)
+			last = fmt.Errorf("search on Google Books: %w", httpx.StripURL(err))
 		case resp.StatusCode >= 200 && resp.StatusCode < 300:
 			return resp, nil
 		case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:

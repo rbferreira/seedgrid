@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/rbferreira/seedgrid/control-plane/internal/httpx"
 )
 
 // ErrDisabled: client without credentials. ErrNotFound: no results.
@@ -281,7 +283,7 @@ func (c *Client) appToken(ctx context.Context) (string, error) {
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("IGDB token: %w", err)
+		return "", fmt.Errorf("IGDB token: %w", httpx.StripURL(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {

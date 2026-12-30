@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/rbferreira/seedgrid/control-plane/internal/httpx"
 )
 
 // ErrDisabled: client without an API key. ErrNotFound: no results.
@@ -414,7 +416,7 @@ func (c *Client) getJSON(ctx context.Context, path string, q url.Values, v any) 
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("TMDB: %w", err)
+		return fmt.Errorf("TMDB: %w", httpx.StripURL(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusNotFound {
