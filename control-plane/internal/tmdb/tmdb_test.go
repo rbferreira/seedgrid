@@ -481,3 +481,18 @@ func TestMovieRequestsCarryTheLanguage(t *testing.T) {
 		}
 	}
 }
+
+// TestNetworkErrorDoesNotLeakKey: the http.Client error carries the whole URL, and here the key
+// travels in the query (#98).
+func TestNetworkErrorDoesNotLeakKey(t *testing.T) {
+	srv := httptest.NewServer(nil)
+	srv.Close() // connection refused: the client returns a *url.Error
+	const secret = "SECRET-KEY-12345"
+	_, err := NewClient(func() string { return secret }).WithBase(srv.URL).Upcoming(context.Background(), "en", "US", 1)
+	if err == nil {
+		t.Fatal("expected a network error, got nil")
+	}
+	if strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), srv.URL) {
+		t.Errorf("network error leaked the URL: %q", err)
+	}
+}

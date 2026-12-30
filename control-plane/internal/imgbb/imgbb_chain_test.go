@@ -9,7 +9,7 @@ import (
 
 // TestNetworkErrorDoesNotLeakKey ensures the imgbb connection error DOES NOT leak the key
 // (ADR-040, defect (i)). The *url.Error from http.Client includes the full URL, and here it
-// carries the key in the query (`?key=<key>`). stripURL strips the URL before returning it.
+// carries the key in the query (`?key=<key>`). httpx.StripURL strips the URL before returning it.
 func TestNetworkErrorDoesNotLeakKey(t *testing.T) {
 	// Points to a closed server: the connection is refused and the http.Client
 	// returns a *url.Error with the full URL (including the key in the query).

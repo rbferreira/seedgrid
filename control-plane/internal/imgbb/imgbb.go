@@ -16,26 +16,15 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
+
+	"github.com/rbferreira/seedgrid/control-plane/internal/httpx"
 )
 
 // uploadURL is the upload endpoint. A variable (not const) so tests can point to an
 // httptest.Server and restore it at the end (defer).
 var uploadURL = "https://api.imgbb.com/1/upload"
-
-// stripURL strips the URL from a *url.Error. The http.Client error carries the full URL, and
-// here it carries the key in the query (`?key=<key>`). Without this trim, a network failure
-// returns the operator's credential to the Portal and the log — the same leak that #220
-// fixed in the UNIT3D client (ADR-040).
-func stripURL(err error) error {
-	var ue *url.Error
-	if errors.As(err, &ue) {
-		return ue.Err
-	}
-	return err
-}
 
 // StatusError: imgbb responded with a non-2xx status. Typed so the host chain (ADR-040)
 // can translate it to "HTTP <status>"; Message is the text from imgbb itself, when it sends one.
@@ -125,9 +114,9 @@ func uploadOne(ctx context.Context, client *http.Client, apiKey string, frame []
 
 	resp, err := client.Do(req)
 	if err != nil {
-		// stripURL strips the full URL from *url.Error — it carries the key in the query
+		// httpx.StripURL strips the full URL from *url.Error — it carries the key in the query
 		// (ADR-040, same pattern as unit3d).
-		return Image{}, fmt.Errorf("connect to imgbb: %w", stripURL(err))
+		return Image{}, fmt.Errorf("connect to imgbb: %w", httpx.StripURL(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
