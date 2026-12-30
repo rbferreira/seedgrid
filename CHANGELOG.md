@@ -7,9 +7,16 @@ the configuration; each release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-30
+
+A Wishlist that downloads a movie as soon as it shows up on your trackers.
+
 ### Upgrading
-- **Control Plane:** migrations 00051 and 00052 run on boot (the wishlist tables and its two
-  permissions).
+- **Control Plane:** with the Compose file, download the `compose.yaml` of this release (or set
+  `SEEDGRID_VERSION=0.5.0`) and `docker compose up -d`. With `bootstrap-controller.sh`, update as
+  before (`git pull && git fetch --tags && sh scripts/bootstrap-controller.sh`). Migrations 00051
+  and 00052 run on boot (the wishlist tables and its two permissions).
+- **Nodes:** nothing to do; the Agent did not change.
 - **TMDB:** the wishlist needs a TMDB key (Settings, `integrations.tmdb_api_key`) to search and
   add movies.
 - **Roles:** Publisher, Downloader and Viewer get `wishlist:read`; Publisher and Downloader also
@@ -33,6 +40,10 @@ the configuration; each release says how to upgrade.
 
 - **A denied download could show your passkey (#92).** UNIT3D puts it in the download path, and
   the error message carried that path to the Portal and the log. It is now cut out.
+- **The TMDB, Google Books and IGDB credentials could end up in the log (#98).** When the service
+  could not be reached, the Control Plane logged the whole request URL, credential included. If
+  you have shared a controller log with `api_key=`, `key=` or `client_secret=` in it, replace
+  that credential.
 - **Adding a torrent with no eligible Node (#92)** answered the error and then a second, empty
   body. It now answers only the error.
 - **Eight Portal pages reloaded their data nonstop while open (#95):** Dashboard, Downloaded,
@@ -264,7 +275,8 @@ coordinates several **Seed Nodes**, each running a Torrent Engine (qBittorrent) 
   boundaries, commit message format and the code language (comments, messages and identifiers
   in English).
 
-[Unreleased]: https://github.com/rbferreira/seedgrid/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/rbferreira/seedgrid/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/rbferreira/seedgrid/releases/tag/v0.5.0
 [0.4.1]: https://github.com/rbferreira/seedgrid/releases/tag/v0.4.1
 [0.4.0]: https://github.com/rbferreira/seedgrid/releases/tag/v0.4.0
 [0.3.0]: https://github.com/rbferreira/seedgrid/releases/tag/v0.3.0
