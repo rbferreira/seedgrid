@@ -7,7 +7,7 @@ the configuration; each release says how to upgrade.
 
 ## [Unreleased]
 
-## [0.5.0] — 2026-12-29
+## [0.5.0] — 2026-12-30
 
 A Wishlist that downloads a movie as soon as it shows up on your trackers.
 
